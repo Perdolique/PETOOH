@@ -1,94 +1,97 @@
+import re
 import sys
-from collections import defaultdict
+
+COMMAND = re.compile(r"Kudah|kudah|Kukarek|Ko|kO|Kud|kud")
 
 
-class Interpreter(object):
+def parse(code: str) -> tuple[list[str], dict[int, int]]:
+    code = re.sub(r"[^adehkKoOru]+", "", code)
+    commands = []
+    openings = []
+    jumps = {}
+    offset = 0
 
-    OP_INC = "Ko"
-    OP_DEC = "kO"
-    OP_INCPTR = "Kudah"
-    OP_DECPTR = "kudah"
-    OP_OUT = "Kukarek"
-    OP_JMP = "Kud"
-    OP_RET = "kud"
-    VALID_CHARS = "adehkKoOru"
-    MAX_MEM = 65535
+    while offset < len(code):
+        index = len(commands)
+        token = COMMAND.prefixmatch(code, offset)
+        if token is None:
+            raise ValueError(f"Invalid command at instruction {index + 1}")
 
-    def __init__(self, maxmem=MAX_MEM):
-        self.cells, self.cellptr = [0]*maxmem, 0
-        self.stack, self.level = defaultdict(list), 0
+        command = token[0]
+        if command == "Kud":
+            openings.append(index)
+        elif command == "kud":
+            if not openings:
+                raise ValueError(f"Unexpected kud at instruction {index + 1}")
+            start = openings.pop()
+            jumps[start] = index
+            jumps[index] = start
 
-    def _push(self, instruction):
-        self.stack[self.level].append(instruction)
+        commands.append(command)
+        offset = token.end()
 
-    def _loop(self):
-        while self.cells[self.cellptr] > 0:
-            for instruction in self.stack[self.level]:
-                if instruction == self.OP_INC: self.cells[self.cellptr] += 1
-                elif instruction == self.OP_DEC: self.cells[self.cellptr] -= 1
-                elif instruction == self.OP_INCPTR: self.cellptr += 1
-                elif instruction == self.OP_DECPTR: self.cellptr -= 1
-                elif instruction == self.OP_OUT: sys.stdout.write(chr(self.cells[self.cellptr]))
+    if openings:
+        raise ValueError(f"Unmatched Kud at instruction {openings[-1] + 1}")
+    return commands, jumps
 
-    def evaluate(self, code):
-        code = filter(self.VALID_CHARS.__contains__, code)
-        buffer = ''
 
-        try:
-            for char in code:
-                instruction = buffer + char
+class Interpreter:
+    MAX_MEM = 65_535
 
-                if instruction == self.OP_INC:
-                    buffer = ''
-                    if self.level > 0:
-                        self._push(instruction)
-                    else:
-                        self.cells[self.cellptr] += 1
-                elif instruction == self.OP_DEC:
-                    buffer = ''
-                    if self.level > 0:
-                        self._push(instruction)
-                    else:
-                        self.cells[self.cellptr] -= 1
-                elif instruction == self.OP_INCPTR:
-                    buffer = ''
-                    if self.level > 0:
-                        self._push(instruction)
-                    else:
-                        self.cellptr += 1
-                elif instruction == self.OP_DECPTR:
-                    buffer = ''
-                    if self.level > 0:
-                        self._push(instruction)
-                    else:
-                        self.cellptr -= 1
-                elif buffer == self.OP_JMP and char != 'a':
-                    buffer = char
-                    self.level += 1
-                    self.stack[self.level] = []
-                elif buffer == self.OP_RET and char != 'a':
-                    buffer = char
-                    self._loop()
-                    self.level -= 1
-                elif instruction == self.OP_OUT:
-                    buffer = ''
-                    if self.level > 0:
-                        self._push(instruction)
-                    else:
-                        sys.stdout.write(chr(self.cells[self.cellptr]))
-                else:
-                    buffer += char
-        except IndexError:
-            print "[Error] Segmentation fault at address 0x%08x (maxmem = %s)" % (self.cellptr, len(self.cells))
+    def __init__(self, maxmem: int = MAX_MEM) -> None:
+        if maxmem < 1:
+            raise ValueError("At least one cell is required")
+        self.cells = bytearray(maxmem)
+        self.cellptr = 0
+
+    def evaluate(self, code: str) -> None:
+        commands, jumps = parse(code)
+        pc = 0
+        while pc < len(commands):
+            pointer = self.cellptr
+            value = self.cells[pointer]
+            match commands[pc]:
+                case "Ko":
+                    self.cells[pointer] = (value + 1) % 256
+                case "kO":
+                    self.cells[pointer] = (value - 1) % 256
+                case "Kudah":
+                    if pointer + 1 == len(self.cells):
+                        raise ValueError("Cannot move right of the last cell")
+                    self.cellptr += 1
+                case "kudah":
+                    if pointer == 0:
+                        raise ValueError("Cannot move left of the first cell")
+                    self.cellptr -= 1
+                case "Kukarek":
+                    sys.stdout.buffer.write(bytes([value]))
+                case "Kud" if value == 0:
+                    pc = jumps[pc]
+                case "kud" if value != 0:
+                    pc = jumps[pc]
+            pc += 1
+
+
+def main() -> int:
+    if len(sys.argv) != 2 or not sys.argv[1]:
+        print("Usage: python petooh.py <file.koko>", file=sys.stderr)
+        return 1
+
+    path = sys.argv[1]
+    try:
+        with open(path, encoding="ascii", errors="ignore") as source:
+            code = source.read()
+    except OSError:
+        print(f"Cannot read file: {path}", file=sys.stderr)
+        return 1
+
+    try:
+        Interpreter().evaluate(code)
+    except ValueError as error:
+        print(error, file=sys.stderr)
+        return 1
+    return 0
 
 
 if __name__ == "__main__":
-    if len(sys.argv) == 2:
-        try:
-            with open(sys.argv[1], "r") as f:
-                interpreter = Interpreter()
-                interpreter.evaluate(f.read())
-        except IOError as e:
-            print e
-    else:
-        print "\n    USAGE: %s /path/to/file.koko" % sys.argv[0]
+    raise SystemExit(main())
