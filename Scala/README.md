@@ -1,17 +1,18 @@
-Scala PETOOH
-=========
+# PETOOH in Scala
 
-DESCRIPTION
----------
+Use JDK 27 and sbt 2.1.4. The build downloads Scala 3.10.1.
 
-PETOOH interpreter written in Scala.
+From the `Scala` directory, build and test the JAR, then run the example.
 
-How to build interpreter
-------
+```sh
+sbt testFull
+java -jar target/petooh.jar ../test.koko
+```
 
-`sbt assembly`
+The JAR includes the Scala runtime. The example prints `PETOOH` without a newline.
 
-USAGE
-------
+Use `testFull` to rerun the tests even when only `../test.koko` has changed.
 
-`java -jar ./petooh.jar test.koko`
+Check formatting with `sbt scalafmtCheckAll scalafmtSbtCheck`.
+
+The interpreter reports errors on stderr and exits with code 1.

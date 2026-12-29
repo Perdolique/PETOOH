@@ -16,6 +16,3 @@ out/
 # IntelliJ
 .idea/
 .idea_modules/
-
-# Activator
-activator-*
