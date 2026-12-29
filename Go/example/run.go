@@ -1,43 +1,47 @@
 package main
 
 import (
+	"errors"
 	"flag"
 	"fmt"
-	"log"
+	"io"
 	"os"
 
 	"github.com/Ky6uk/PETOOH/Go/petooh"
 )
 
-func usage() {
-	fmt.Printf("Usage: %s filepath\n", os.Args[0])
-	os.Exit(0)
-}
-
-func init() {
-	flag.Usage = usage
-}
-
 func main() {
-	// parse parameters
-	flag.Parse()
-	if flag.NArg() == 0 {
-		usage()
-	}
-	filePath := flag.Arg(0)
+	os.Exit(run(os.Args[1:], os.Stdout, os.Stderr))
+}
 
-	// read file
-	file, err := os.Open(filePath)
+func run(args []string, stdout, stderr io.Writer) int {
+	const usage = "Usage: petooh <file.koko>"
+	flags := flag.NewFlagSet("petooh", flag.ContinueOnError)
+	flags.SetOutput(io.Discard)
+	err := flags.Parse(args)
+	if errors.Is(err, flag.ErrHelp) {
+		fmt.Fprintln(stdout, usage)
+		return 0
+	}
+	if err != nil || flags.NArg() != 1 || flags.Arg(0) == "" {
+		fmt.Fprintln(stderr, usage)
+		return 1
+	}
+
+	file, err := os.Open(flags.Arg(0))
 	if err != nil {
-		log.Fatal(err)
+		fmt.Fprintln(stderr, "Cannot open the program file.")
+		return 1
 	}
 	defer file.Close()
 
-	// process file
-	err = petooh.Process(file, os.Stdout)
-	if err != nil {
-		log.Fatal(err)
+	if err := petooh.Process(file, stdout); err != nil {
+		if pathErr, ok := errors.AsType[*os.PathError](err); ok && pathErr.Op == "read" {
+			fmt.Fprintln(stderr, "Cannot read the program file.")
+		} else {
+			fmt.Fprintln(stderr, err)
+		}
+		return 1
 	}
-
-	fmt.Println()
+	return 0
 }

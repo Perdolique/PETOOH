@@ -1,162 +1,117 @@
+// Package petooh interprets PETOOH programs.
 package petooh
 
 import (
-	"bufio"
+	"bytes"
 	"errors"
+	"fmt"
 	"io"
 	"strings"
 )
 
-const (
-	koIncPtr   = "Kudah"
-	koDecPtr   = "kudah"
-	koInc      = "Ko"
-	koDec      = "kO"
-	koOut      = "Kukarek"
-	koJmp      = "Kud"
-	koRet      = "kud"
-	validRunes = "adehkKoOru"
-)
-
-var koCommands = []string{
-	koIncPtr,
-	koDecPtr,
-	koInc,
-	koDec,
-	koOut,
-	koJmp,
-	koRet,
-}
-
-func isCMDSyntaxOK(cmd string) bool {
-	for _, koCMD := range koCommands {
-		if strings.HasPrefix(koCMD, cmd) {
-			return true
-		}
-	}
-	return false
-}
-
-// Process function parses and processes source code commands
-//
-// r should contains source code
-// w will get result output
+// Process reads a PETOOH program from r and writes one byte per Kukarek to w.
+// It checks all commands and loop pairs before execution.
 func Process(r io.Reader, w io.Writer) error {
-	var buffer string
-	var exit bool
-	level := 0
-	pointer := 0
-	operations := make([][]string, 1)
-	cells := make([]int, 1)
+	source, err := io.ReadAll(r)
+	if err != nil {
+		return fmt.Errorf("read program: %w", err)
+	}
 
-	cr := bufio.NewReader(r)
-
-	for {
-		c, _, err := cr.ReadRune()
-		if err == io.EOF {
-			exit = true
-		} else if err != nil {
-			return errors.New("error reading from file:" + err.Error())
-		}
-
-		if !strings.ContainsRune(validRunes, c) && !exit {
-			continue
-		}
-
-		switch buffer {
-		case koInc:
-			if level > 0 {
-				operations[level] = append(operations[level], buffer)
-			} else {
-				cells[pointer]++
-			}
-			buffer = ""
-		case koDec:
-			if level > 0 {
-				operations[level] = append(operations[level], buffer)
-			} else {
-				cells[pointer]--
-			}
-			buffer = ""
-		case koIncPtr:
-			if level > 0 {
-				operations[level] = append(operations[level], buffer)
-			} else {
-				pointer++
-				for len(cells) <= pointer {
-					cells = append(cells, 0)
-				}
-			}
-			buffer = ""
-		case koDecPtr:
-			if level > 0 {
-				operations[level] = append(operations[level], buffer)
-			} else {
-				pointer--
-				if pointer < 0 {
-					return errors.New("data cell pointer is negative")
-				}
-			}
-			buffer = ""
-		case koJmp:
-			if c != 'a' {
-				level++
-				for len(operations) <= level {
-					operations = append(operations, []string{})
-				}
-				operations[level] = make([]string, 0)
-				buffer = ""
-			}
-		case koRet:
-			if c != 'a' {
-				for cells[pointer] > 0 {
-					for _, operation := range operations[level] {
-						switch operation {
-						case koInc:
-							cells[pointer]++
-						case koDec:
-							cells[pointer]--
-						case koIncPtr:
-							pointer++
-							for len(cells) <= pointer {
-								cells = append(cells, 0)
-							}
-						case koDecPtr:
-							pointer--
-							if pointer < 0 {
-								return errors.New("data cell pointer is negative")
-							}
-						case koOut:
-							w.Write([]byte(string(cells[pointer])))
-						}
-					}
-				}
-				level--
-				if level < 0 {
-					return errors.New("operation level is negative")
-				}
-				buffer = ""
-			}
-		case koOut:
-			if level > 0 {
-				operations[level] = append(operations[level], buffer)
-			} else {
-				w.Write([]byte(string(cells[pointer])))
-			}
-			buffer = ""
-		default:
-			if !isCMDSyntaxOK(buffer) {
-				return errors.New("wrong command: " + buffer)
-			}
-		}
-
-		if exit {
-			break
-		} else {
-			buffer = buffer + string(c)
+	code := source[:0]
+	for _, b := range source {
+		if strings.IndexByte("adehkKoOru", b) >= 0 {
+			code = append(code, b)
 		}
 	}
 
-	return nil
+	program, err := parse(code)
+	if err != nil {
+		return err
+	}
+	return execute(program, w)
+}
 
+type instruction struct {
+	command string
+	jump    int
+}
+
+func nextCommand(code []byte) string {
+	for _, cmd := range []string{"Kudah", "kudah", "Ko", "kO", "Kukarek", "Kud", "kud"} {
+		if bytes.HasPrefix(code, []byte(cmd)) {
+			return cmd
+		}
+	}
+	return ""
+}
+
+func parse(code []byte) ([]instruction, error) {
+	var program []instruction
+	var openings []int
+	for len(code) > 0 {
+		i := len(program)
+		cmd := nextCommand(code)
+		inst := instruction{command: cmd}
+		switch cmd {
+		case "":
+			return nil, fmt.Errorf("invalid command at instruction %d", i+1)
+		case "Kud":
+			openings = append(openings, i)
+		case "kud":
+			if len(openings) == 0 {
+				return nil, fmt.Errorf("unexpected kud at instruction %d", i+1)
+			}
+			start := openings[len(openings)-1]
+			openings = openings[:len(openings)-1]
+			program[start].jump = i
+			inst.jump = start
+		}
+		program = append(program, inst)
+		code = code[len(cmd):]
+	}
+	if len(openings) > 0 {
+		return nil, fmt.Errorf("unmatched Kud at instruction %d", openings[len(openings)-1]+1)
+	}
+	return program, nil
+}
+
+func execute(program []instruction, w io.Writer) error {
+	cells := []byte{0}
+	pointer := 0
+	for pc := 0; pc < len(program); pc++ {
+		inst := program[pc]
+		switch inst.command {
+		case "Ko":
+			cells[pointer]++
+		case "kO":
+			cells[pointer]--
+		case "Kudah":
+			pointer++
+			if pointer == len(cells) {
+				cells = append(cells, 0)
+			}
+		case "kudah":
+			if pointer == 0 {
+				return errors.New("cannot move left of the first cell")
+			}
+			pointer--
+		case "Kukarek":
+			n, err := w.Write(cells[pointer : pointer+1])
+			if err != nil {
+				return fmt.Errorf("write output: %w", err)
+			}
+			if n != 1 {
+				return io.ErrShortWrite
+			}
+		case "Kud":
+			if cells[pointer] == 0 {
+				pc = inst.jump
+			}
+		case "kud":
+			if cells[pointer] != 0 {
+				pc = inst.jump
+			}
+		}
+	}
+	return nil
 }
