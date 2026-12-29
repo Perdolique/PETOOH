@@ -96,4 +96,4 @@ The [online demo](https://ky6uk.github.io/PETOOH/) runs an older interpreter. It
 
 PETOOH [hatched on 6 June 2012](https://github.com/Perdolique/PETOOH/commit/255f484) with a Perl interpreter, a short README and `test.koko`. The [Haskell interpreter joined the flock in 2014](https://github.com/Perdolique/PETOOH/commit/0512592) and brought the lowercase input call with it.
 
-[MIT licence](LICENSE) © 2012 Pier Dolique.
+[MIT licence](LICENSE)

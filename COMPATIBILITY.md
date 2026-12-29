@@ -26,7 +26,7 @@ Each name links to the source. For Java, LLVM and Windows x64, the tape and outp
 | [Java](Java/src/main/java/ru/serce/petooc/Petooc.java) | Reads `Ko` | Ignored | 32,767, checked on access | Text |
 | [JavaScript](JavaScript/petooh.js) | Reads `Ko` | Ignored | Grows right | Text, CLI adds LF |
 | [LLVM](LLVM-compiler/src/ir.cpp) | [Error](LLVM-compiler/src/input.cpp) | Rejected | 32,768 by default, checked | C `putchar` |
-| [Perl](Perl/petooh.pl) | Reads `Ko` | Ignored | Grows right | Byte, CLI adds newline |
+| [Perl](Perl/petooh.pl) | Reads `Ko` | Ignored | Grows right | `print chr`, CLI adds newline |
 | [PHP](PHP/petooh.php) | Reads `Ko` | Ignored | Grows right | Byte |
 | [Python](Python/petooh.py) | Reads `Ko` | Ignored | 65,535 by default, checked | Byte |
 | [Ruby](Ruby/petooh.rb) | Skips | Ignored | Grows both ways | Byte |
@@ -59,7 +59,7 @@ A byte writer sends the cell value straight to output. A text writer turns it in
 | Standard, Go and Haskell | `FF` | One byte |
 | [Perl on Linux](Perl/t/cli.t) | `FF 0A` | One byte and a newline |
 | [Rust](Rust/tests/cli.rs) | `C3 BF` | UTF-8 for `ÿ` |
-| [JavaScript CLI](JavaScript/petooh.test.js) | `C3 BF 0A` | UTF-8 for `ÿ` and a line feed |
+| [JavaScript CLI](JavaScript/cli.js) | `C3 BF 0A` | UTF-8 for `ÿ` and a line feed |
 
 The [JavaScript module](JavaScript/README.md#use-as-an-es-module) returns the string `ÿ` without the extra line feed. ABAP displays characters in SAP GUI. LLVM passes the byte to the host's `putchar` and ignores its return value. Go checks for failed or short writes.
 
