@@ -44,6 +44,8 @@ jobs:
                   selected.update(projects)
               elif path == "test.koko":
                   selected.update(projects - {"ABAP"})
+              elif path == "README.md" or (path.startswith("examples/") and path.endswith(".koko")):
+                  selected.add("JavaScript")
               elif not path.lower().endswith(".md"):
                   project = path.partition("/")[0]
                   if project in projects:
