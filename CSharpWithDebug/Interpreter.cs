@@ -2,71 +2,84 @@
 
 public class Interpreter
 {
-    private readonly List<byte> _memory = new(new byte[16]);
+    private const int BlockSize = 16;
+    private readonly List<byte> _memory = new(BlockSize);
+    private int[] _jumps = [];
+
     public IReadOnlyList<byte> Memory => _memory;
     public int MemoryPointer { get; private set; }
     public int ProgramPointer { get; private set; }
-    public string[] Lexemes { get; private set; } = Array.Empty<string>();
+    public IReadOnlyList<string> Lexemes { get; private set; } = [];
 
     public void Load(string code)
     {
-        Lexemes = Parser.ToLexemes(code);
+        var lexemes = Parser.ToLexemes(code);
+        _jumps = MatchLoops(lexemes);
+        Lexemes = Array.AsReadOnly(lexemes);
+        ProgramPointer = 0;
+        MemoryPointer = 0;
+        _memory.Clear();
+        _memory.AddRange(new byte[BlockSize]);
     }
 
-    void IncMemPtr()
+    private static int[] MatchLoops(string[] lexemes)
     {
-        if (MemoryPointer == _memory.Count - 1)
-            _memory.AddRange(new byte[16]);
-        MemoryPointer++;
-    }
+        var jumps = new int[lexemes.Length];
+        var openings = new Stack<int>();
 
-    void DecMemPtr()
-    {
-        MemoryPointer--;
+        for (var i = 0; i < lexemes.Length; i++)
+        {
+            if (lexemes[i] == Language.OP_JMP)
+                openings.Push(i);
+            else if (lexemes[i] == Language.OP_RET)
+            {
+                if (!openings.TryPop(out var start))
+                    throw new InvalidDataException($"Unmatched kud at instruction {i + 1}.");
+
+                jumps[start] = i;
+                jumps[i] = start;
+            }
+        }
+
+        if (openings.TryPeek(out var unmatched))
+            throw new InvalidDataException($"Unmatched Kud at instruction {unmatched + 1}.");
+
+        return jumps;
     }
 
     public bool Next(Action<string> output)
     {
-        if (ProgramPointer >= Lexemes.Length)
+        if (ProgramPointer >= Lexemes.Count)
             return false;
 
         switch (Lexemes[ProgramPointer])
         {
-            case Language.OP_INC:_memory[MemoryPointer]++; break;
-            case Language.OP_DEC:_memory[MemoryPointer]--; break;
-            case Language.OP_INCPTR: IncMemPtr(); break;
-            case Language.OP_DECPTR: DecMemPtr(); break;
-            case Language.OP_OUT: output(((char)_memory[MemoryPointer]).ToString()); break;
-            case Language.OP_JMP:
-                if (_memory[MemoryPointer] == 0)
-                {
-                    var count = 1;
-                    do
-                    {
-                        ProgramPointer++;
-                        if (Lexemes[ProgramPointer] == Language.OP_JMP) count++;
-                        if (Lexemes[ProgramPointer] == Language.OP_RET) count--;
-                    } while (count > 0);
-                }
+            case Language.OP_INC:
+                _memory[MemoryPointer]++;
                 break;
-            case Language.OP_RET:
-                if (_memory[MemoryPointer] != 0)
-                {
-                    var count = 0;
-                    do
-                    {
-                        if (Lexemes[ProgramPointer] == Language.OP_JMP) count++;
-                        if (Lexemes[ProgramPointer] == Language.OP_RET) count--;
-                        ProgramPointer--;
-                    } while (count < 0);
+            case Language.OP_DEC:
+                _memory[MemoryPointer]--;
+                break;
+            case Language.OP_INCPTR:
+                if (++MemoryPointer == _memory.Count)
+                    _memory.AddRange(new byte[BlockSize]);
+                break;
+            case Language.OP_DECPTR:
+                if (MemoryPointer == 0)
+                    throw new InvalidDataException($"Cannot move left of the first cell at instruction {ProgramPointer + 1}.");
 
-                    ProgramPointer += 1;
-                }
+                MemoryPointer--;
+                break;
+            case Language.OP_OUT:
+                output(((char)_memory[MemoryPointer]).ToString());
+                break;
+            case Language.OP_JMP when _memory[MemoryPointer] == 0:
+            case Language.OP_RET when _memory[MemoryPointer] != 0:
+                ProgramPointer = _jumps[ProgramPointer];
                 break;
         }
 
         ProgramPointer++;
-
-        return ProgramPointer < Lexemes.Length;
+        return ProgramPointer < Lexemes.Count;
     }
 }

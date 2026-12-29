@@ -2,63 +2,46 @@ namespace petooh;
 
 public static class Parser
 {
+    private static readonly string[] Commands =
+    [
+        Language.OP_INC, Language.OP_DEC, Language.OP_OUT, Language.OP_INCPTR,
+        Language.OP_DECPTR, Language.OP_JMP, Language.OP_RET
+    ];
+
+    private static readonly string Alphabet = string.Concat(Commands);
+
     public static string[] ToLexemes(string text)
     {
-        text += " ";
-        var validChars = new HashSet<char>(
-            Language.OP_DECPTR.ToCharArray()
-                .Union(Language.OP_INCPTR.ToCharArray())
-                .Union(Language.OP_INC.ToCharArray())
-                .Union(Language.OP_DEC.ToCharArray())
-                .Union(Language.OP_OUT.ToCharArray())
-                .Union(Language.OP_JMP.ToCharArray())
-                .Union(Language.OP_RET.ToCharArray()));
-
         var lexemes = new List<string>();
-        string buf = "";
-        bool wait = false;
-        foreach (var ch in text)
-        {
-            if (wait && ch != 'a')
-            {
-                lexemes.Add(buf);
-                buf = "";
-                wait = false;
-            }
-            else
-            {
-                wait = false;
-            }
+        Span<char> buffer = stackalloc char[Language.OP_OUT.Length];
+        var length = 0;
 
-            if (!validChars.Contains(ch))
+        for (var i = 0; i < text.Length; i++)
+        {
+            if (!Alphabet.Contains(text[i]))
                 continue;
 
-            var cmd = buf + ch;
-            if (cmd is Language.OP_INC
-                or Language.OP_DEC
-                or Language.OP_OUT
-                or Language.OP_INCPTR
-                or Language.OP_DECPTR
-                or Language.OP_JMP
-                or Language.OP_RET)
+            buffer[length++] = text[i];
+            foreach (var command in Commands)
             {
-                if (cmd is Language.OP_JMP or Language.OP_RET)
-                {
-                    wait = true;
-                    buf += ch;
-                }
-                else
-                {
-                    lexemes.Add(cmd);
-                    buf = "";
-                }
+                if (!buffer[..length].SequenceEqual(command))
+                    continue;
+
+                if (command is Language.OP_JMP or Language.OP_RET && text.AsSpan(i + 1) is ['a', ..])
+                    break;
+
+                lexemes.Add(command);
+                length = 0;
+                break;
             }
-            else
-            {
-                buf += ch;
-            }
+
+            if (length == buffer.Length)
+                throw new InvalidDataException($"Invalid command ending at character {i + 1}.");
         }
 
-        return lexemes.ToArray();
+        if (length != 0)
+            throw new InvalidDataException("Incomplete command at the end of the program.");
+
+        return [.. lexemes];
     }
 }
