@@ -1,0 +1,34 @@
+cabal-version: 3.18
+name: petooh
+version: 0.1.0.0
+synopsis: Interpreter for the PETOOH programming language
+description: Run PETOOH programs from a file or standard input.
+category: Language
+maintainer: PETOOH contributors
+license: MIT
+build-type: Simple
+tested-with: GHC == 9.14.2
+extra-doc-files: README.md
+extra-source-files: test/echo.koko
+
+common settings
+    default-language: GHC2024
+    ghc-options: -Wall
+    build-depends:
+        base ^>= 4.22.1.0,
+        bytestring ^>= 0.12.2.0
+
+executable petooh
+    import: settings
+    main-is: petooh.hs
+    build-depends:
+        array ^>= 0.5.8.0,
+        parsec ^>= 3.1.18.0
+
+test-suite interpreter
+    import: settings
+    type: exitcode-stdio-1.0
+    hs-source-dirs: test
+    main-is: Main.hs
+    build-tool-depends: petooh:petooh
+    build-depends: process ^>= 1.6.30.0

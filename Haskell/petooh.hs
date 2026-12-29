@@ -1,99 +1,93 @@
 #!/usr/bin/env runhaskell
 
-{-# LANGUAGE FlexibleInstances, MultiParamTypeClasses #-}
-{-# LANGUAGE ScopedTypeVariables #-}
+module Main (main) where
 
-module Petooh where
-
+import Control.Monad (foldM, void)
+import Data.Array.IO (IOUArray, modifyArray, newArray, readArray, writeArray)
+import Data.ByteString qualified as BS
+import Data.Ix (inRange)
+import Data.Word (Word8)
+import System.Environment (getArgs)
+import System.Exit (die)
+import System.IO (hFlush, hSetBinaryMode, stdin, stdout)
+import System.IO.Error (catchIOError)
 import Text.Parsec
+    ( between, choice, eof, errorPos, many, oneOf, parse, skipMany
+    , sourceColumn, sourceLine, string'
+    )
+import Text.Parsec.ByteString (Parser)
 
-import Control.Applicative( (<*) )
-import Control.Monad( msum, when )
+data Command
+    = Increment | Decrement
+    | MoveRight | MoveLeft
+    | Input | Output
+    | Loop [Command]
 
-import Data.Word( Word8 )
-import Data.Char( chr, ord )
+program :: Parser [Command]
+program = separators *> many command <* eof
+  where
+    separators = skipMany (oneOf " \t\v\r\n-")
+    token s = string' s <* separators
+    command = choice
+        [ Increment <$ token "Ko"
+        , Decrement <$ token "kO"
+        , MoveRight <$ token "Kudah"
+        , MoveLeft <$ token "kudah"
+        , Output <$ token "Kukarek"
+        , Input <$ token "kukarek"
+        , Loop <$> between (token "Kud") (token "kud") (many command)
+        ]
 
-import Data.IORef
-import Data.Array.IO
+interpret :: IO Word8 -> [Command] -> IO ()
+interpret input commands = do
+    tape <- newArray bounds 0 :: IO (IOUArray Int Word8)
+    let step pointer command = case command of
+            Increment -> pointer <$ modifyArray tape pointer (+ 1)
+            Decrement -> pointer <$ modifyArray tape pointer (subtract 1)
+            MoveRight -> move (pointer + 1)
+            MoveLeft -> move (pointer - 1)
+            Input -> do
+                input >>= writeArray tape pointer
+                pure pointer
+            Output -> do
+                readArray tape pointer >>= BS.putStr . BS.singleton
+                pure pointer
+            Loop body -> do
+                value <- readArray tape pointer
+                if value == 0
+                    then pure pointer
+                    else foldM step pointer body >>= \next -> step next command
+    void (foldM step 0 commands)
+  where
+    bounds = (0, 65535)
+    move pointer
+        | inRange bounds pointer = pure pointer
+        | otherwise = die "Data pointer outside the tape."
 
-import System.Exit
+readByte :: IO Word8
+readByte = do
+    hFlush stdout
+    bytes <- BS.hGet stdin 1
+    case BS.uncons bytes of
+        Just (byte, _) -> pure byte
+        Nothing -> die "Expected an input byte."
 
-
-data AST = DataInc | DataDec
-         | PtrInc | PtrDec
-         | InputChar | OutputChar
-         | Loop [AST]
-         | Program [AST]
-         deriving (Show, Eq)
-
-
-program :: Parser AST
-program = optional whitespace >> (many command >>= return . Program) <* eof
-
-command = any1 [datainc, datadec, ptrinc, ptrdec, input, output, loop]
-
-whitespace = many1 $ oneOf " \t\v\n-"
-
-lexime s = string s >> optional whitespace
-
-datainc = lexime "Ko" >> return DataInc
-datadec = lexime "kO" >> return DataDec
-ptrinc = lexime "Kudah" >> return PtrInc
-ptrdec = lexime "kudah" >> return PtrDec
-output = lexime "Kukarek" >> return OutputChar
-input = lexime "kukarek" >> return InputChar
-
-loop = between (lexime "Kud") (lexime "kud") $ do
-                            body <- many command
-                            return $ Loop body
-
-any1 parsers = msum $ map try parsers
-type Parser a = Parsec String () a
-
-
-
-interpret :: AST -> IO ()
-interpret ast = do
-    (memory :: IOUArray Int Word8) <- newArray (0, 65535) 0
-    (ptrRef :: IORef Int) <- newIORef 0
-    let
-        exec DataInc = modifyCurrentCell (+1)
-        exec DataDec = modifyCurrentCell (\x -> x-1)
-        exec PtrInc = modifyPointer (+1)
-        exec PtrDec = modifyPointer (\x -> x-1)
-        exec OutputChar = readPointer >>= readMemory >>= putChar . toAscii
-        exec InputChar = getChar >>= modifyCurrentCell . const . fromAscii
-        exec (Program p) = mapM exec p >> return ()
-        exec (Loop body) =
-            let recurse = do
-                condition <- readCurrentCell
-                when (condition /= 0)
-                    (mapM exec body >> recurse)
-            in recurse
-
-        readPointer = readIORef ptrRef
-        modifyPointer = modifyIORef ptrRef
-
-        readMemory = readArray memory
-        modifyMemory = modifyArray memory
-
-        readCurrentCell = readPointer >>= readMemory
-        modifyCurrentCell f = do
-            ptr <- readPointer
-            modifyMemory ptr f
-        
-        in exec ast
-
-modifyArray arr i f = readArray arr i >>= writeArray arr i . f
-
-toAscii :: Word8 -> Char
-toAscii = chr . fromIntegral
-
-fromAscii :: Char -> Word8
-fromAscii = fromIntegral . ord
-
+main :: IO ()
 main = do
-    input <- getContents
-    case runParser program () "<stdin>" input of
-        Left error -> print error >> exitFailure
-        Right ast -> interpret ast
+    hSetBinaryMode stdin True
+    hSetBinaryMode stdout True
+    args <- getArgs
+    (source, input) <- case args of
+        [] -> do
+            code <- BS.getContents
+            pure (code, die "Pass a program file to use kukarek.")
+        [path] -> do
+            code <- BS.readFile path `catchIOError` const (die "Cannot read the program file.")
+            pure (code, readByte)
+        _ -> die "Usage: petooh [file.koko]"
+    case parse program "" source of
+        Left err -> do
+            let pos = errorPos err
+            die ("Invalid program at line " ++ show (sourceLine pos)
+                ++ ", column " ++ show (sourceColumn pos) ++ ".")
+        Right commands -> interpret input commands
