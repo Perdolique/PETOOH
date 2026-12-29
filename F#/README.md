@@ -1,14 +1,25 @@
-### DESCRIPTION
+# F# interpreter for PETOOH
 
-PETOOH interpreter written in [F#](http://fsharp.org/).
+Use the [.NET 11 SDK](https://dotnet.microsoft.com/download/dotnet/11.0).
 
-### USAGE
+Run these commands from the `F#` directory.
 
-To compile:
+```sh
+dotnet run -- ../test.koko
+dotnet test --project tests
 ```
-   ~$ fsc.exe petooh.fs
-```
-To launch:
-```
-   ~$ petooh.exe <PETOOH file name>
+
+The example prints `PETOOH` without a trailing newline.
+
+The pointer starts at the first of 65,536 byte cells and wraps at both ends.
+
+Text between commands is ignored. For example, `K-o` does nothing.
+
+The interpreter reports errors on stderr and exits with code 1.
+
+## Release build
+
+```sh
+dotnet build -c Release
+dotnet bin/Release/net11.0/Petooh.dll ../test.koko
 ```
