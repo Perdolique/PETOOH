@@ -1,6 +1,6 @@
 # PETOOH in PHP
 
-Use PHP 8.6.1 CLI. No external packages are required.
+Use the PHP CLI version in [.php-version](.php-version). No external packages are required.
 
 Run these commands from the `PHP` directory.
 

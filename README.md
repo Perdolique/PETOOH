@@ -92,10 +92,6 @@ Each name links to the setup guide. The tool links take you to the files that se
 
 The [online demo](https://ky6uk.github.io/PETOOH/) runs an older interpreter. It misses the `A` in [this example with a loop at the end of the file](Rust/tests/loop.koko).
 
-## Keep the flock in step
-
-When you change a tool version, update the bird's own guide. Run `python3 .github/check_docs.py` from the repository root with Python 3.11 or later. The [pull request checks](.github/workflows/tests.yml) run the same command. It checks versions, local links, the list of birds, command names and examples. If a call changes its behaviour, update the [compatibility notes](COMPATIBILITY.md) too.
-
 ## How the flock grew
 
 PETOOH [hatched on 6 June 2012](https://github.com/Perdolique/PETOOH/commit/255f484) with a Perl interpreter, a short README and `test.koko`. The [Haskell interpreter joined the flock in 2014](https://github.com/Perdolique/PETOOH/commit/0512592) and brought the lowercase input call with it.

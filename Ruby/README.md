@@ -1,6 +1,6 @@
 # PETOOH in Ruby
 
-Use Ruby 4.1.0. The tests use Minitest, which comes with Ruby.
+Use the Ruby version in [.ruby-version](.ruby-version). The tests use Minitest, which comes with Ruby.
 
 Run these commands from the `Ruby` directory.
 

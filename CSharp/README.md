@@ -1,6 +1,6 @@
 # C# interpreter for PETOOH
 
-Use the [.NET 11 SDK](https://dotnet.microsoft.com/download/dotnet/11.0).
+Use the .NET SDK specified in [global.json](global.json).
 
 Run these commands from the `CSharp` directory.
 
@@ -19,5 +19,5 @@ The interpreter reports errors on stderr and exits with code 1.
 
 ```sh
 dotnet build -c Release
-dotnet bin/Release/net11.0/Petooh.dll ../test.koko
+dotnet run -c Release --no-build -- ../test.koko
 ```

@@ -16,7 +16,7 @@ The pointer starts at the first of 65,535 cells. Each cell holds one byte.
 
 Run ABAP Unit on `ZPETOOH` in SAP. The test class calls the interpreter directly.
 
-To run the same tests without SAP, use Node.js 26 and Git in this directory.
+To run the same tests without SAP, use Git and the [Node.js version shared with the JavaScript interpreter](../JavaScript/.node-version). Run these commands from the `ABAP` directory.
 
 ```sh
 npm ci

@@ -2,9 +2,7 @@
 
 ## Build and test
 
-Use CMake 4.5.2, Clang 23.1.8 and a C++23 standard library.
-
-Install the LLVM 23.1.8 development files and tools, including `lli`.
+Check [CMakeLists.txt](CMakeLists.txt) for the required CMake, LLVM and C++ versions. Use a matching Clang compiler and C++ standard library. Install the LLVM development files and tools, including `lli`.
 
 Run these commands from `LLVM-compiler` with the LLVM tools on your path.
 

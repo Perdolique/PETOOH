@@ -1,6 +1,6 @@
 # PETOOH in Rust 🐓
 
-Use Rust 1.101 or later with Cargo. [Cargo.toml](Cargo.toml) sets the minimum Rust version for this bird.
+Use Rust with Cargo. Check `rust-version` in [Cargo.toml](Cargo.toml) for the minimum Rust version this bird needs.
 
 Run these commands from the `Rust` directory.
 

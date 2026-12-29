@@ -1,6 +1,6 @@
 # PETOOH in Haskell
 
-Use [GHC 9.14.2] and [Cabal 3.18.2.0]. GHC includes all required packages.
+Use the GHC and Cabal versions from the [Haskell job](../.github/workflows/tests.yml). GHC includes all the packages listed in [petooh.cabal](petooh.cabal).
 
 Run these commands from the `Haskell` directory.
 
@@ -35,7 +35,5 @@ The interpreter reports errors on stderr and exits with code 1.
 
 The original [2012 interpreter] was recovered from the [archives].
 
-[GHC 9.14.2]: https://downloads.haskell.org/ghc/9.14.2/
-[Cabal 3.18.2.0]: https://downloads.haskell.org/cabal/cabal-install-3.18.2.0/
 [2012 interpreter]: http://lpaste.net/69747
 [archives]: http://static.bitcheese.net/psto/ky6uk.psto.net/ononfz.html

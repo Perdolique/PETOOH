@@ -1,6 +1,6 @@
 # PETOOH in Perl 🐓
 
-Use Perl 5.44. Run these commands from the `Perl` directory.
+The `use v` declaration at the top of [petooh.pl](petooh.pl) sets the minimum Perl version. Run these commands from the `Perl` directory.
 
 ```sh
 perl petooh.pl ../test.koko

@@ -1,6 +1,6 @@
 # petooc – PETOOH to Java bytecode compiler
 
-Use JDK 27 to build the compiler and run the generated classes.
+Use the JDK specified in [build.gradle](build.gradle) to build the compiler and run the generated classes.
 
 Run these commands from `Java`. On Windows, use `gradlew.bat`.
 

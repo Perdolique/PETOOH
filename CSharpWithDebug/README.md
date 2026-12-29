@@ -1,6 +1,6 @@
 # PETOOH interpreter and debugger
 
-Install the [.NET 11 SDK](https://dotnet.microsoft.com/download/dotnet/11.0).
+Use the .NET SDK specified in [global.json](global.json).
 
 Run these commands from the `CSharpWithDebug` directory.
 
@@ -24,7 +24,7 @@ Press any key to step or to exit after the final command.
 
 ```sh
 dotnet build -c Release
-dotnet bin/Release/net11.0/petooh.dll ../test.koko
+dotnet run -c Release --no-build -- ../test.koko
 ```
 
 ## Tests

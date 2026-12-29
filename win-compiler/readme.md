@@ -1,6 +1,6 @@
 # PETOOH compiler for Windows x64
 
-Use Python 3.15.3 and [FASM 1.73.35 for Windows][fasm].
+Use the Python version in [.python-version](.python-version) and the [FASM for Windows][fasm] release used by the [Windows compiler job](../.github/workflows/tests.yml).
 
 Keep the `INCLUDE` folder next to `FASM.EXE`.
 
