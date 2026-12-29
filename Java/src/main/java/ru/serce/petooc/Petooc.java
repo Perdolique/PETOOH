@@ -1,15 +1,19 @@
 package ru.serce.petooc;
 
-import org.objectweb.asm.ClassWriter;
-import org.objectweb.asm.Label;
-import org.objectweb.asm.MethodVisitor;
-import org.objectweb.asm.Opcodes;
+import java.io.IOException;
+import java.lang.classfile.ClassFile;
+import java.lang.classfile.CodeBuilder;
+import java.lang.classfile.Label;
+import java.lang.classfile.TypeKind;
+import java.lang.constant.ClassDesc;
+import java.lang.constant.MethodTypeDesc;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.util.ArrayDeque;
+import java.util.regex.Pattern;
 
-import java.io.*;
-import java.util.ArrayList;
-import java.util.List;
-
-import static org.objectweb.asm.Opcodes.*;
+import static java.lang.classfile.ClassFile.*;
+import static java.lang.constant.ConstantDescs.*;
 
 /**
  * PETOOH Compiler
@@ -18,11 +22,11 @@ import static org.objectweb.asm.Opcodes.*;
  * @since 14.12.14
  */
 public class Petooc {
-
-    public static int MAX_MEM = 32767;
-    public static int level = 0;
-    private List<List<String>> stack = new ArrayList<>();
-    private MethodVisitor mv;
+    public static final int MAX_MEM = 32767;
+    private static final int MEMORY = 1;
+    private static final int POINTER = 2;
+    private static final ClassDesc SYSTEM = ClassDesc.of("java.lang.System");
+    private static final ClassDesc PRINT_STREAM = ClassDesc.of("java.io.PrintStream");
 
     public static final class Instructions {
         public static final String OP_INC = "Ko";
@@ -34,197 +38,87 @@ public class Petooc {
         public static final String OP_RET = "kud";
     }
 
+    private static final Pattern COMMAND = Pattern.compile(String.join("|",
+            Instructions.OP_INCPTR, Instructions.OP_DECPTR, Instructions.OP_OUT,
+            Instructions.OP_INC, Instructions.OP_DEC, Instructions.OP_JMP, Instructions.OP_RET));
+
+    private record Loop(Label start, Label end) {}
+
     public static void main(String[] args) {
-        if (args.length < 1) {
-            printUsage();
-            return;
+        if (args.length != 1) {
+            System.err.println("Usage: java -jar petooc.jar test.koko");
+            System.exit(1);
         }
-        String fileName = args[0];
-        try (FileInputStream is = new FileInputStream(fileName)) {
-            String classFileName = new File(fileName).getName();
-            int dotIndex = classFileName.indexOf('.');
-            if (dotIndex != -1) {
-                classFileName = classFileName.substring(0, dotIndex);
+        try {
+            Path source = Path.of(args[0]);
+            String program = Files.readString(source);
+            String name = source.getFileName().toString();
+            int dot = name.indexOf('.');
+            String className = dot < 0 ? name : name.substring(0, dot);
+            if (className.isEmpty()) {
+                throw new IllegalArgumentException("Expected a file name before the extension");
             }
-            Petooc petooc = new Petooc();
-            petooc.compile(IOUtils.toString(is), classFileName);
-        } catch (Exception e) {
+            new Petooc().compile(program, className);
+        } catch (IOException | IllegalArgumentException e) {
             System.err.println("Compiler error: " + e.getMessage());
+            System.exit(1);
         }
     }
 
-    private static void printUsage() {
-        System.out.println("Usage: ./petooc test.koko");
+    public void compile(String program, String className) throws IOException {
+        String commands = program.replaceAll("[^adehkKoOru]", "");
+        var mainType = MethodTypeDesc.of(CD_void, CD_String.arrayType());
+        byte[] bytes = ClassFile.of().build(ClassDesc.ofInternalName(className), builder -> builder
+                .withVersion(JAVA_27_VERSION, 0)
+                .withFlags(ACC_PUBLIC | ACC_SUPER)
+                .withMethodBody(INIT_NAME, MTD_void, ACC_PUBLIC, code -> code
+                        .aload(0).invokespecial(CD_Object, INIT_NAME, MTD_void).return_())
+                .withMethodBody("main", mainType, ACC_PUBLIC | ACC_STATIC, code -> {
+                    code.sipush(MAX_MEM).newarray(TypeKind.BYTE).astore(MEMORY);
+                    code.iconst_0().istore(POINTER);
+                    emitCommands(code, commands);
+                    code.return_();
+                }));
+        Files.write(Path.of(className + ".class"), bytes);
     }
 
-    public void compile(String program, String outFileName) {
-        program = prepare(program);
-        ClassWriter cw = new ClassWriter(0);
-        cw.visit(49, ACC_PUBLIC + ACC_SUPER, outFileName, null, "java/lang/Object", null);
-
-        {
-            MethodVisitor cmv = cw.visitMethod(ACC_PUBLIC, "<init>", "()V", null, null);
-            cmv.visitVarInsn(ALOAD, 0);
-            cmv.visitMethodInsn(INVOKESPECIAL,
-                    "java/lang/Object",
-                    "<init>",
-                    "()V");
-            cmv.visitInsn(RETURN);
-            cmv.visitMaxs(1, 1);
-            cmv.visitEnd();
-        }
-
-        mv = cw.visitMethod(ACC_PUBLIC + ACC_STATIC, "main", "([Ljava/lang/String;)V", null, null);
-        // new array
-        mv.visitIntInsn(Opcodes.SIPUSH, MAX_MEM);
-        mv.visitIntInsn(NEWARRAY, T_INT);
-        mv.visitIntInsn(ASTORE, 1);
-
-        // i = 0
-        mv.visitInsn(ICONST_0);
-        mv.visitIntInsn(ISTORE, 2);
-
-
-        char[] chars = program.toCharArray();
-        StringBuilder instruction = new StringBuilder();
-        for (int i = 0; i < chars.length; i++) {
-            char c = chars[i];
-            instruction.append(c);
-            String buf = instruction.toString();
-            if ((Instructions.OP_JMP.equals(buf) || Instructions.OP_RET.equals(buf)) &&
-                    (i != chars.length - 1 && chars[i + 1] == 'a')) {
-                continue;
+    private static void emitCommands(CodeBuilder code, String program) {
+        var loops = new ArrayDeque<Loop>();
+        var commands = COMMAND.matcher(program);
+        int position = 0;
+        while (position < program.length()) {
+            if (!commands.region(position, program.length()).lookingAt()) {
+                throw new IllegalArgumentException("Invalid command at position " + (position + 1));
             }
-            switch (buf) {
-                case Instructions.OP_INC:
-                case Instructions.OP_DEC:
-                case Instructions.OP_INCPTR:
-                case Instructions.OP_OUT:
-                case Instructions.OP_DECPTR:
-                    if (level > 0) {
-                        push(buf);
-                    } else {
-                        genbytecode(buf);
+            switch (commands.group()) {
+                case Instructions.OP_INC -> updateCell(code, 1);
+                case Instructions.OP_DEC -> updateCell(code, -1);
+                case Instructions.OP_INCPTR -> code.iinc(POINTER, 1);
+                case Instructions.OP_DECPTR -> code.iinc(POINTER, -1);
+                case Instructions.OP_OUT -> code.getstatic(SYSTEM, "out", PRINT_STREAM)
+                        .aload(MEMORY).iload(POINTER).baload().sipush(0xff).iand()
+                        .invokevirtual(PRINT_STREAM, "print", MethodTypeDesc.of(CD_void, CD_char));
+                case Instructions.OP_JMP -> {
+                    var loop = new Loop(code.newBoundLabel(), code.newLabel());
+                    loops.push(loop);
+                    code.aload(MEMORY).iload(POINTER).baload().ifeq(loop.end());
+                }
+                case Instructions.OP_RET -> {
+                    if (loops.isEmpty()) {
+                        throw new IllegalArgumentException("Unexpected kud");
                     }
-                    instruction = new StringBuilder();
-                    break;
-                case Instructions.OP_JMP:
-                    level++;
-                    if (stack.size() > level) {
-                        stack.get(level).clear();
-                    }
-                    instruction = new StringBuilder();
-                    break;
-                case Instructions.OP_RET:
-                    loop();
-                    level--;
-                    instruction = new StringBuilder();
-                    break;
-                default:
+                    var loop = loops.pop();
+                    code.goto_(loop.start()).labelBinding(loop.end());
+                }
             }
+            position = commands.end();
         }
-        mv.visitInsn(RETURN);
-        mv.visitMaxs(1800, 1800);
-        mv.visitEnd();
-        save(cw.toByteArray(), outFileName);
-    }
-
-    private void incptr() {
-        mv.visitIincInsn(2, 1);
-    }
-
-    private void decptr() {
-        mv.visitIincInsn(2, -1);
-    }
-
-    private void dec() {
-        mv.visitVarInsn(ALOAD, 1);
-        mv.visitVarInsn(ILOAD, 2);
-        mv.visitInsn(DUP2);
-        mv.visitInsn(IALOAD);
-        mv.visitInsn(ICONST_1);
-        mv.visitInsn(ISUB);
-        mv.visitInsn(IASTORE);
-    }
-
-    private void inc() {
-        mv.visitVarInsn(ALOAD, 1);
-        mv.visitVarInsn(ILOAD, 2);
-        mv.visitInsn(DUP2);
-        mv.visitInsn(IALOAD);
-        mv.visitInsn(ICONST_1);
-        mv.visitInsn(IADD);
-        mv.visitInsn(IASTORE);
-    }
-
-
-    private void loop() {
-        Label startLabel = new Label();
-        mv.visitLabel(startLabel);
-        mv.visitVarInsn(ALOAD, 1);
-        mv.visitVarInsn(ILOAD, 2);
-        mv.visitInsn(IALOAD);
-        Label finishLabel = new Label();
-        mv.visitJumpInsn(IFLE, finishLabel);
-        for (String instr : stack.get(level)) {
-            genbytecode(instr);
-        }
-        mv.visitJumpInsn(GOTO, startLabel);
-        mv.visitLabel(finishLabel);
-    }
-
-    private void genbytecode(String buf) {
-        switch (buf) {
-            case Instructions.OP_INC:
-                inc();
-                return;
-            case Instructions.OP_DEC:
-                dec();
-                return;
-            case Instructions.OP_INCPTR:
-                incptr();
-                return;
-            case Instructions.OP_DECPTR:
-                decptr();
-                return;
-            case Instructions.OP_OUT:
-                print();
-            default:
+        if (!loops.isEmpty()) {
+            throw new IllegalArgumentException("Missing kud");
         }
     }
 
-    private void print() {
-        mv.visitFieldInsn(GETSTATIC,
-                "java/lang/System",
-                "out",
-                "Ljava/io/PrintStream;");
-        mv.visitVarInsn(ALOAD, 1);
-        mv.visitVarInsn(ILOAD, 2);
-        mv.visitInsn(IALOAD);
-        mv.visitMethodInsn(INVOKEVIRTUAL,
-                "java/io/PrintStream",
-                "print",
-                "(C)V", false);
-    }
-
-    private void push(String buf) {
-        while (stack.size() <= level) {
-            stack.add(new ArrayList<String>());
-        }
-        stack.get(level).add(buf);
-    }
-
-    private void save(byte[] bytes, String outFileName) {
-        String clazzFile = outFileName + ".class";
-        try (OutputStream os = new BufferedOutputStream(new FileOutputStream(clazzFile))) {
-            os.write(bytes);
-            os.flush();
-        } catch (Exception e) {
-            System.err.println("Error saving class file: " + e.getMessage());
-        }
-    }
-
-    private String prepare(String program) {
-        return program.replaceAll("[^adehkKoOru]", "");
+    private static void updateCell(CodeBuilder code, int delta) {
+        code.aload(MEMORY).iload(POINTER).dup2().baload().loadConstant(delta).iadd().bastore();
     }
 }

@@ -1,33 +1,36 @@
-buildscript {
-    repositories { jcenter() }
-    dependencies {
-        classpath 'com.github.jengelman.gradle.plugins:shadow:1.2.0'
-    }
+plugins {
+    id 'java'
 }
 
-
-apply plugin: 'java'
-apply plugin: 'com.github.johnrengelman.shadow'
-
-sourceCompatibility = 1.7
 version = '1.0'
 
 repositories {
     mavenCentral()
 }
 
-jar {
+dependencies {
+    testImplementation platform('org.junit:junit-bom:6.1.3')
+    testImplementation 'org.junit.jupiter:junit-jupiter'
+    testRuntimeOnly 'org.junit.platform:junit-platform-launcher'
+}
+
+java {
+    toolchain {
+        languageVersion = JavaLanguageVersion.of(27)
+    }
+}
+
+tasks.named('jar') {
+    archiveFileName = 'petooc.jar'
     manifest {
         attributes 'Main-Class': 'ru.serce.petooc.Petooc'
     }
 }
 
-shadowJar {
-    archiveName = "petooc.jar"
-}
-
-
-dependencies {
-    compile 'org.ow2.asm:asm:5.0.3'
-    compile 'org.ow2.asm:asm-commons:5.0.3'
+tasks.named('test') {
+    useJUnitPlatform()
+    def compilerJar = tasks.named('jar').flatMap { it.archiveFile }
+    inputs.file(compilerJar)
+    inputs.file('../test.koko')
+    systemProperty 'petooc.jar', compilerJar.get().asFile
 }
