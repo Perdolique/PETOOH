@@ -21,7 +21,7 @@ PETOOH is a tiny programming language with eight chicken calls, a row of byte-si
 
 ## Your first crow
 
-With [Node.js 26.15.1](JavaScript/README.md), run this from the repository root. No packages to install.
+Use the [Node.js version pinned for the flock](JavaScript/.node-version). Run this from the repository root. No packages to install.
 
 ```sh
 node JavaScript/cli.js test.koko
@@ -50,7 +50,7 @@ The [language standard](SPEC.md) gives the rooster a tape of 65,536 cells, all s
 | `Kud` | `[` | If the current byte is zero, skip past the matching `kud`. |
 | `kud` | `]` | If the current byte is non-zero, jump back to the start of the loop body. |
 
-Mind the capital `K`. `Kukarek` crows and `kukarek` listens. Only [Haskell](Haskell/README.md#input-and-output) listens today, and it reports an error if it runs out of input.
+Mind the capital `K`. `Kukarek` crows and `kukarek` listens. See [which birds can listen](COMPATIBILITY.md#who-listens) before trying the echo lesson.
 
 ## How to spell PETOOH
 
@@ -68,27 +68,27 @@ Calls are case-sensitive. You can run them together or put spaces, tabs, line br
 
 ## Pick a bird
 
-Each name links to its guide. Check the [compatibility table](COMPATIBILITY.md) before relying on a particular tape size, input call or output byte.
+Each name links to the setup guide. The tool links take you to the files that set the versions. Check the [compatibility table](COMPATIBILITY.md) before relying on a particular tape size, input call or output byte.
 
 | Guide | Kind | Tools |
 | --- | --- | --- |
-| [ABAP](ABAP/README.md) | Interpreter | SAP S/4HANA 2025 FPS02, Standard ABAP, SAP GUI |
-| [Clojure](Clojure/README.md) | Interpreter | JDK 27, Clojure CLI |
-| [C#](CSharp/README.md) | Interpreter | .NET 11 SDK |
-| [C# with debugger](CSharpWithDebug/README.md) | Interpreter and debugger | .NET 11 SDK |
-| [F#](F%23/README.md) | Interpreter | .NET 11 SDK |
-| [Go](Go/README.md) | Interpreter | Go 1.27.5 |
-| [Haskell](Haskell/README.md) | Interpreter with input | GHC 9.14.2, Cabal 3.18.2.0 |
-| [Java](Java/README.md) | JVM bytecode compiler | JDK 27 |
-| [JavaScript](JavaScript/README.md) | Interpreter | Node.js 26.15.1 |
-| [LLVM](LLVM-compiler/README.md) | LLVM bitcode compiler | CMake 4.5.2, Clang and LLVM 23.1.8, C++23 standard library |
-| [Perl](Perl/README.md) | Interpreter | Perl 5.44 |
-| [PHP](PHP/README.md) | Interpreter | PHP 8.6.1 CLI |
-| [Python](Python/README.md) | Interpreter | Python 3.15.3 |
-| [Ruby](Ruby/README.md) | Interpreter | Ruby 4.1.0 |
-| [Rust](Rust/README.md) | Interpreter | Rust 1.101 or later, Cargo |
-| [Scala](Scala/README.md) | Interpreter | JDK 27, sbt 2.1.4, Scala 3.10.1 |
-| [Windows x64](win-compiler/readme.md) | Native compiler | Windows x64, Python 3.15.3, FASM 1.73.35 |
+| [ABAP](ABAP/README.md) | Interpreter | SAP S/4HANA, Standard ABAP, SAP GUI |
+| [Clojure](Clojure/README.md) | Interpreter | JDK, Clojure CLI |
+| [C#](CSharp/README.md) | Interpreter | [.NET SDK](CSharp/global.json) |
+| [C# with debugger](CSharpWithDebug/README.md) | Interpreter and debugger | [.NET SDK](CSharpWithDebug/global.json) |
+| [F#](F%23/README.md) | Interpreter | [.NET SDK](F%23/global.json) |
+| [Go](Go/README.md) | Interpreter | [Go](Go/go.mod) |
+| [Haskell](Haskell/README.md) | Interpreter with input | [GHC](Haskell/petooh.cabal), Cabal |
+| [Java](Java/README.md) | JVM bytecode compiler | [JDK](Java/build.gradle) |
+| [JavaScript](JavaScript/README.md) | Interpreter | [Node.js](JavaScript/.node-version) |
+| [LLVM](LLVM-compiler/README.md) | LLVM bitcode compiler | [CMake, LLVM](LLVM-compiler/CMakeLists.txt), Clang, C++ standard library |
+| [Perl](Perl/README.md) | Interpreter | [Perl](Perl/petooh.pl) |
+| [PHP](PHP/README.md) | Interpreter | [PHP CLI](PHP/.php-version) |
+| [Python](Python/README.md) | Interpreter | [Python](Python/.python-version) |
+| [Ruby](Ruby/README.md) | Interpreter | [Ruby](Ruby/.ruby-version) |
+| [Rust](Rust/README.md) | Interpreter | [Rust](Rust/Cargo.toml), Cargo |
+| [Scala](Scala/README.md) | Interpreter | JDK, [sbt](Scala/project/build.properties), [Scala](Scala/build.sbt) |
+| [Windows x64](win-compiler/readme.md) | Native compiler | Windows x64, [Python](win-compiler/.python-version), FASM |
 
 The [online demo](https://ky6uk.github.io/PETOOH/) runs an older interpreter. It misses the `A` in [this example with a loop at the end of the file](Rust/tests/loop.koko).
 

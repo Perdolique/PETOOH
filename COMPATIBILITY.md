@@ -1,12 +1,12 @@
 # PETOOH compatibility 🐓
 
-Seventeen birds share the roost. None follows the whole [language standard](SPEC.md) yet. If your chick needs to read a byte, choose [Haskell](Haskell/README.md#input-and-output). If it only needs to crow, the [first seven lessons](examples/README.md) use plain ASCII and fit in eight cells.
+The [language standard](SPEC.md) sets the rules for the flock. The [first seven lessons](examples/README.md) use plain ASCII and fit in eight cells. The echo chick needs one more trick.
 
 ## Who listens?
 
-Only Haskell implements all eight calls. Pass the program as a file so `kukarek` can read standard input. The [echo chick](Haskell/test/echo.koko) repeats even the byte `FF`. At end of input, Haskell stops with `Expected an input byte.` The standard says to store zero and carry on.
+Only [Haskell](Haskell/README.md#input-and-output) implements all eight calls. Pass the program as a file so `kukarek` can read standard input. The [echo chick](Haskell/test/echo.koko) repeats even the byte `FF`. At end of input, Haskell stops with `Expected an input byte.` The standard says to store zero and carry on. This leaves the flock without a fully conforming implementation.
 
-The other sixteen have seven calls. F# and Ruby skip `kukarek`. The other fourteen reject it. None of these sixteen reads a byte, so they have no end-of-input rule for the call.
+F# and Ruby skip `kukarek`. The remaining birds reject it. In both cases the program reads no data, so the end-of-input rule never comes into play.
 
 ## Meet the flock
 
@@ -44,7 +44,7 @@ An ignored BOM can slip past the parser even between calls. A rejected BOM fails
 
 ### Nests, loops and errors
 
-All seventeen use zeroed cells and wrap values both ways, so `kO` on a fresh cell gives `255` and the next `Ko` gives `0`. All check loop pairs before execution, skip a zero loop and repeat on a non-zero current cell. Loops can nest. In `Ko Kud Kudah kud Kukarek` the rooster checks the *new* nest at `kud` and writes the value `00`. See the [Haskell loop and boundary tests](Haskell/test/Main.hs) and [Go tests](Go/petooh/petooh_test.go).
+The flock uses zeroed cells and wraps values both ways, so `kO` on a fresh cell gives `255` and the next `Ko` gives `0`. All birds check loop pairs before execution, skip a zero loop and repeat on a non-zero current cell. Loops can nest. In `Ko Kud Kudah kud Kukarek` the rooster checks the *new* nest at `kud` and writes the value `00`. See the [Haskell loop and boundary tests](Haskell/test/Main.hs) and [Go tests](Go/petooh/petooh_test.go).
 
 A checked tape stops on a move past either edge. A tape that grows right still fails on a step left from the first cell. Try `kudah` as your entire program. F# wraps to the last cell, Ruby adds a nest on the left and the Windows program takes one step from the middle. Java changes the pointer without touching the array, so it takes a later cell access to trigger an error. For LLVM, [`-b 65536`](LLVM-compiler/README.md) sets the standard size.
 
@@ -65,7 +65,7 @@ The [JavaScript module](JavaScript/README.md#use-as-an-es-module) returns the st
 
 ## What has been checked?
 
-All seventeen birds ran the [seven examples without input](examples/README.md). Their output matched the lessons, with the extra newline from the JavaScript and Perl command-line tools. The compiler checks ran the generated JVM classes, LLVM bitcode and Windows executables. The [ABAP checks](ABAP/README.md#tests) used the interpreter class translated to JavaScript. They do not cover the SAP GUI file picker or display.
+The [seven examples without input](examples/README.md) ran across the flock. Their output matched the lessons, with the extra newline from the JavaScript and Perl command-line tools. The compiler checks ran the generated JVM classes, LLVM bitcode and Windows executables. The [ABAP checks](ABAP/README.md#tests) used the interpreter class translated to JavaScript. They do not cover the SAP GUI file picker or display.
 
 Haskell also ran [the echo example](examples/README.md#8-repeat-after-the-rooster). These small programs cover all eight calls between them. The parser, tape limits and error cases in the table also draw on the linked source and implementation tests.
 

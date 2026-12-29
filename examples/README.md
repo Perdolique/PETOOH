@@ -1,6 +1,6 @@
 # Eight lessons in the henhouse 🐣
 
-Run these commands from the repository root. The first seven programs take no input and work on [all seventeen implementations](../COMPATIBILITY.md). We use [Node.js](../JavaScript/README.md) here. The last chick listens, so it needs [Haskell](../Haskell/README.md#input-and-output). See the [eight commands](../SPEC.md#instructions) if you lose count of the `Ko` calls.
+Run these commands from the repository root. The first seven programs take no input and work [across the flock](../COMPATIBILITY.md#what-has-been-checked). We use [Node.js](../JavaScript/README.md) here and [Haskell](../Haskell/README.md#input-and-output) for the echo chick. See the [eight commands](../SPEC.md#instructions) if you lose count of the `Ko` calls.
 
 The results below are what the programs write. The Node.js CLI adds one more line feed after each run. Count it if you are weighing the eggs by the byte.
 
@@ -101,4 +101,4 @@ node JavaScript/cli.js examples/rooster.koko
 (cd Haskell && printf A | cabal run -v0 petooh -- test/echo.koko)
 ```
 
-Pass the program as a file so the chick can listen on standard input. Only Haskell supports this call today. With an empty feed it [reports an error](../COMPATIBILITY.md) where the [standard](../SPEC.md#input-and-output) says to store zero.
+Pass the program as a file so the chick can listen on standard input. Check [which birds can listen](../COMPATIBILITY.md#who-listens) and how they handle an empty feed.

@@ -1,15 +1,13 @@
-### DESCRIPTION
+# PETOOH in Rust 🐓
 
-PETOOH interpreter written in [Rust](https://rust-lang.org/).
+Use Rust 1.101 or later with Cargo. [Cargo.toml](Cargo.toml) sets the minimum Rust version for this bird.
 
-### COMPILING
+Run these commands from the `Rust` directory.
 
+```sh
+cargo build --release --locked
+./target/release/koko ../test.koko
+cargo test --locked
 ```
-~$ cargo build --release
-```
 
-### USAGE
-
-```
-~$ ./target/release/koko <PATH>
-```
+The rooster prints `PETOOH`. To run another program with the same build, pass its path to `target/release/koko`.
