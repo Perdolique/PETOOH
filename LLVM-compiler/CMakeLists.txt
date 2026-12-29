@@ -1,20 +1,21 @@
-cmake_minimum_required(VERSION 3.1)
+cmake_minimum_required(VERSION 4.5.2)
+project(pthc LANGUAGES CXX)
 
-project(pthc)
+find_package(LLVM 23.1.8 REQUIRED CONFIG)
 
-find_package(LLVM REQUIRED CONFIG)
-include_directories(${LLVM_INCLUDE_DIRS})
-add_definitions(${LLVM_DEFINITIONS})
-llvm_map_components_to_libnames(llvm_libs core support bitwriter)
+add_executable(pthc src/main.cpp src/input.cpp src/ir.cpp)
+target_compile_features(pthc PRIVATE cxx_std_23)
+set_target_properties(pthc PROPERTIES CXX_EXTENSIONS OFF)
+target_include_directories(pthc SYSTEM PRIVATE ${LLVM_INCLUDE_DIRS})
+separate_arguments(llvm_definitions NATIVE_COMMAND "${LLVM_DEFINITIONS}")
+target_compile_definitions(pthc PRIVATE ${llvm_definitions})
+if(LLVM_LINK_LLVM_DYLIB)
+    target_link_libraries(pthc PRIVATE LLVM)
+else()
+    target_link_libraries(pthc PRIVATE LLVMBitWriter LLVMCore LLVMSupport)
+endif()
 
-set(CMAKE_CXX_STANDARD 14)
-set(headers
-    "src/instr.hpp"
-    "src/input.hpp"
-    "src/ir.hpp")
-set(sources
-    "src/main.cpp"
-    "src/input.cpp"
-    "src/ir.cpp")
-add_executable(${PROJECT_NAME} "${headers}" "${sources}")
-target_link_libraries(${PROJECT_NAME} ${llvm_libs})
+include(CTest)
+if(BUILD_TESTING)
+    add_subdirectory(tests)
+endif()

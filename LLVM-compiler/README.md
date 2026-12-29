@@ -1,33 +1,35 @@
-# pthc – PETOOH compiler to LLVM IR (bitcode)
+# pthc – PETOOH to LLVM bitcode
 
-## Requirements
+## Build and test
 
-* C++14 compiler
-* CMake
-* LLVM 3.8 libraries
+Use CMake 4.5.2, Clang 23.1.8 and a C++23 standard library.
 
-## Building
+Install the LLVM 23.1.8 development files and tools, including `lli`.
 
-Run the following commands from the compiler root directory:
+Run these commands from `LLVM-compiler` with the LLVM tools on your path.
 
-    mkdir build && cd build
-    cmake ../
-    make
+```sh
+cmake -S . -B build -DCMAKE_CXX_COMPILER=clang++ -DCMAKE_BUILD_TYPE=Release \
+    -DLLVM_DIR="$(llvm-config --cmakedir)"
+cmake --build build --parallel
+ctest --test-dir build --output-on-failure
+```
 
-## Usage
+## Compile and run
 
-Produce LLVM bitcode file:
+```sh
+build/pthc ../test.koko -o build/example.bc
+lli build/example.bc
+```
 
-    ./pthc main.koko -o main.bc
+The example prints `PETOOH`. Use `-b <bytes>` to change the default 32,768 cells.
 
-To obtain human-readable LLVM assembly code one can use:
+The program exits with code 1 if the pointer moves outside that range.
 
-    llvm-dis main.bc -o main.ll
+To inspect the IR or build a native executable, run these commands.
 
-The bitcode file can be run by itself:
-
-    lli main.bc
-
-Or it can be compiled to an executable:
-
-    llc main.bc -o main.s && gcc main.s -o main
+```sh
+llvm-dis build/example.bc -o build/example.ll
+clang -O2 build/example.bc -o build/example
+build/example
+```

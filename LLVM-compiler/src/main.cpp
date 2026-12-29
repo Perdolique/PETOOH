@@ -2,61 +2,62 @@
 #include "ir.hpp"
 
 #include <fstream>
-#include <iostream>
 #include <string>
-#include <system_error>
+#include <utility>
 
-#include <llvm/Bitcode/ReaderWriter.h>
+#include <llvm/Bitcode/BitcodeWriter.h>
+#include <llvm/IR/LLVMContext.h>
+#include <llvm/IR/Module.h>
+#include <llvm/IR/Verifier.h>
 #include <llvm/Support/CommandLine.h>
-#include <llvm/Support/FileSystem.h>
+#include <llvm/Support/Error.h>
 #include <llvm/Support/raw_ostream.h>
+#include <llvm/TargetParser/Host.h>
 
-void hideExtraOptions() {
-  llvm::StringMap<llvm::cl::Option *> &options =
-      llvm::cl::getRegisteredOptions();
-  options["help"]->setDescription("Display available options");
-  options["help-list"]->setDescription("Display list of available options");
-  options["version"]->setHiddenFlag(llvm::cl::Hidden);
-  options["rng-seed"]->setHiddenFlag(llvm::cl::Hidden);
-}
+namespace cl = llvm::cl;
 
-std::unique_ptr<llvm::Module> buildModuleFromFile(std::string const &filename,
-                                                  uint64_t const byteCount) {
-  std::ifstream inputStream(filename);
-  if (!inputStream) {
-    std::cerr << "Failed to open input file" << std::endl;
-    exit(EXIT_FAILURE);
+int main(int argc, char **argv) {
+  cl::OptionCategory options("PETOOH options");
+  cl::opt<std::string> inputPath(cl::Positional, cl::desc("<input file>"),
+                                 cl::Required, cl::cat(options));
+  cl::opt<std::string> outputPath("o", cl::desc("Output bitcode file"),
+                                  cl::value_desc("filename"), cl::Required,
+                                  cl::cat(options));
+  cl::opt<unsigned> byteCount(
+      "b", cl::desc("Memory size in bytes (default: 32768)"),
+      cl::value_desc("bytes"), cl::init(32768), cl::cat(options));
+  cl::HideUnrelatedOptions(options);
+  cl::ParseCommandLineOptions(argc, argv, "PETOOH compiler to LLVM bitcode\n");
+
+  if (byteCount == 0) {
+    llvm::errs() << "Memory size must be positive\n";
+    return 1;
   }
-  InstrList const instrs(readAndCheckInstructions(inputStream));
-  return createMainLlvmModule(byteCount, instrs);
-}
-
-void writeModuleBitcodeToFile(llvm::Module const &module,
-                              std::string const &filename) {
-  std::error_code errorCode;
-  llvm::raw_fd_ostream outputStream(filename, errorCode, llvm::sys::fs::F_RW);
-  if (static_cast<bool>(errorCode)) {
-    std::cerr << "Failed to write output file" << std::endl;
-    exit(EXIT_FAILURE);
+  std::ifstream input(inputPath);
+  if (!input) {
+    llvm::errs() << "Failed to open input file: " << inputPath << '\n';
+    return 1;
   }
-  llvm::WriteBitcodeToFile(&module, outputStream);
-}
+  const auto instructions = readAndCheckInstructions(input);
+  if (!instructions) {
+    llvm::errs() << instructions.error() << '\n';
+    return 1;
+  }
 
-int main(int argc, char *argv[]) {
-  llvm::cl::opt<std::string> inputFilename(
-      llvm::cl::Positional, llvm::cl::desc("<input file>"), llvm::cl::Required);
-  llvm::cl::opt<std::string> outputFilename(
-      "o", llvm::cl::desc("Specify output filename"),
-      llvm::cl::value_desc("filename"), llvm::cl::Required);
-  llvm::cl::opt<unsigned> byteCount(
-      "b", llvm::cl::desc("Specify program memory size (32768 by default)"),
-      llvm::cl::value_desc("bytes"), llvm::cl::init(32768));
-  hideExtraOptions();
-  llvm::cl::ParseCommandLineOptions(argc, argv,
-                                    "PETOOH compiler to LLVM IR (bitcode)");
+  llvm::LLVMContext context;
+  llvm::Module module("main", context);
+  module.setTargetTriple(llvm::Triple(llvm::sys::getDefaultTargetTriple()));
+  emitProgram(module, *instructions, byteCount);
+  if (llvm::verifyModule(module, &llvm::errs()))
+    return 1;
 
-  auto const module(buildModuleFromFile(inputFilename, byteCount));
-  writeModuleBitcodeToFile(*module, outputFilename);
-
+  if (auto error = llvm::writeToOutput(outputPath, [&](llvm::raw_ostream &out) {
+        llvm::WriteBitcodeToFile(module, out);
+        return llvm::Error::success();
+      })) {
+    llvm::errs() << "Failed to write output file: "
+                 << llvm::toString(std::move(error)) << '\n';
+    return 1;
+  }
   return 0;
 }
