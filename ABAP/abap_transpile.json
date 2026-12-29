@@ -1,0 +1,15 @@
+{
+    "input_folder": ".test/src",
+    "input_filter": [],
+    "output_folder": ".test/output",
+    "libs": [
+        {
+            "url": "https://github.com/open-abap/open-abap-core",
+            "ref": "84cd297ed4403619e848e9b2552beed47215ae72"
+        }
+    ],
+    "write_unit_tests": true,
+    "options": {
+        "addCommonJS": true
+    }
+}

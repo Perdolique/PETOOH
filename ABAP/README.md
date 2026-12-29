@@ -14,6 +14,13 @@ The pointer starts at the first of 65,535 cells. Each cell holds one byte.
 
 ## Tests
 
-Run ABAP Unit on `ZPETOOH`. The local test class calls the interpreter directly.
+Run ABAP Unit on `ZPETOOH` in SAP. The test class calls the interpreter directly.
 
-It does not open the file dialog.
+To run the same tests without SAP, use Node.js 26 and Git in this directory.
+
+```sh
+npm ci
+npm test
+```
+
+The test command downloads open-abap-core and translates the classes into JavaScript. It excludes the SAP GUI code from `START-OF-SELECTION` onwards.
