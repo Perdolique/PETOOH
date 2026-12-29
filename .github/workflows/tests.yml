@@ -166,6 +166,8 @@ jobs:
 
   haskell:
     name: 'Haskell'
+    env:
+      GHC_VERSION: '9.14.2'
     needs: changes
     if: contains(fromJSON(needs.changes.outputs.projects), 'Haskell')
     runs-on: ubuntu-24.04
@@ -175,10 +177,16 @@ jobs:
         working-directory: 'Haskell'
     steps:
       - *checkout
+      - name: Cache GHC
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: /usr/local/.ghcup/ghc/${{ env.GHC_VERSION }}
+          key: ghc-ubuntu-24.04-${{ runner.arch }}-${{ env.GHC_VERSION }}
       - uses: haskell-actions/setup@9f3ac506801e8cf9661c4418b85eac599d33e426 # v2.13.1
         with:
-          ghc-version: '9.14.2'
+          ghc-version: ${{ env.GHC_VERSION }}
           cabal-version: '3.18.2.0'
+          cabal-update: false
       - run: cabal test --offline --test-show-details=direct
 
   java:
