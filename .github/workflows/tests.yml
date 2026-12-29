@@ -10,31 +10,60 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
+  changes:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      projects: ${{ steps.select.outputs.projects }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - id: select
+        shell: python
+        env:
+          BASE: ${{ github.event.pull_request.base.sha }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+        run: |
+          import json
+          import os
+          import subprocess
+
+          projects = {
+              "ABAP", "Clojure", "CSharp", "CSharpWithDebug", "F#", "Go", "Haskell",
+              "Java", "JavaScript", "LLVM-compiler", "Perl", "PHP", "Python", "Ruby",
+              "Rust", "Scala", "win-compiler",
+          }
+          revision = os.environ["BASE"] + "..." + os.environ["HEAD_SHA"]
+          diff = subprocess.check_output(["git", "diff", "--name-only", "--no-renames", "-z", revision])
+          selected = set()
+          for entry in diff.split(b"\0"):
+              path = os.fsdecode(entry)
+              if path in {".github/workflows/tests.yml", ".gitattributes"}:
+                  selected.update(projects)
+              elif path == "test.koko":
+                  selected.update(projects - {"ABAP"})
+              elif not path.lower().endswith(".md"):
+                  project = path.partition("/")[0]
+                  if project in projects:
+                      selected.add(project)
+                  if path == "JavaScript/.node-version":
+                      selected.add("ABAP")
+
+          with open(os.environ["GITHUB_OUTPUT"], "a") as out:
+              print("projects=" + json.dumps(sorted(selected)), file=out)
+
   test:
+    needs: changes
+    if: needs.changes.outputs.projects != '[]'
     name: ${{ matrix.project }}
     runs-on: ${{ matrix.project == 'win-compiler' && 'windows-latest' || 'ubuntu-24.04' }}
     timeout-minutes: 20
     strategy:
       fail-fast: false
       matrix:
-        project:
-          - ABAP
-          - Clojure
-          - CSharp
-          - CSharpWithDebug
-          - 'F#'
-          - Go
-          - Haskell
-          - Java
-          - JavaScript
-          - LLVM-compiler
-          - Perl
-          - PHP
-          - Python
-          - Ruby
-          - Rust
-          - Scala
-          - win-compiler
+        project: ${{ fromJSON(needs.changes.outputs.projects) }}
     defaults:
       run:
         working-directory: ${{ matrix.project }}
@@ -118,7 +147,7 @@ jobs:
         run: |
           $archive = Join-Path $env:RUNNER_TEMP 'fasm.zip'
           $directory = Join-Path $env:RUNNER_TEMP 'fasm'
-          Invoke-WebRequest 'https://flatassembler.net/fasmw17335.zip' -OutFile $archive
+          python -c "import urllib.request; urllib.request.urlretrieve('https://flatassembler.net/fasmw17335.zip', r'$archive')"
           if ((Get-FileHash $archive).Hash -ne '8EF871B369638F63D2DF475A64E9F574DA06B601DB5A3FCB8C12654B7BCF5E81') {
             throw 'FASM archive checksum mismatch'
           }
