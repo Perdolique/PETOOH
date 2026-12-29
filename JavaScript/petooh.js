@@ -1,167 +1,96 @@
-/* globals define */
-/* jshint node: true */
+function parse(source) {
+    const code = source.replaceAll(/[^adehkKoOru]/g, '');
+    const token = /Kudah|kudah|Kukarek|Ko|kO|Kud|kud/y;
+    const commands = [];
+    const openings = [];
+    const jumps = new Map();
 
-(function (root, factory) {
-    'use strict';
+    while (token.lastIndex < code.length) {
+        const index = commands.length;
+        const match = token.exec(code);
+        if (!match) throw new SyntaxError(`Invalid command at instruction ${index + 1}`);
 
-    if (typeof define === 'function' && define.amd) {
-        define([], factory);
+        const [command] = match;
+        if (command === 'Kud') {
+            openings.push(index);
+        } else if (command === 'kud') {
+            const start = openings.pop();
+            if (start === undefined) throw new SyntaxError(`Unexpected kud at instruction ${index + 1}`);
+            jumps.set(start, index);
+            jumps.set(index, start);
+        }
+        commands.push(command);
     }
-    else if (typeof exports === 'object') {
-        module.exports = factory();
+
+    if (openings.length) {
+        throw new SyntaxError(`Unmatched Kud at instruction ${openings.at(-1) + 1}`);
     }
-    else {
-        root.Petooh = factory();
-  }
-}(this, function () {
-    'use strict';
+    return { commands, jumps };
+}
 
-    // constructor desu
-    var Petooh = function (options) {
-        this.options = options || {};
-        this.filter = new RegExp(/^[adehkKoOru]$/);
+export default class Petooh {
+    #resetAfterRead;
+    #source;
+    #cells;
+    #pointer;
+    #result;
 
+    constructor({ cleanBrain = false } = {}) {
+        this.#resetAfterRead = cleanBrain;
         this.cleanBrain();
-    };
+    }
 
-    Petooh.prototype.cleanBrain = function () {
-        this.brain = [];
-        this.result = '';
-        this.buffer = '';
-        this.stack = {};
-        this.level = 0;
-        this.currentPosition = 0;
-        this.word = '';
-    };
+    cleanBrain() {
+        this.#source = '';
+        this.#cells = [0];
+        this.#pointer = 0;
+        this.#result = '';
+    }
 
-    // ears of your rooster
-    Petooh.prototype.listen = function (error, sound) {
-        if (error) {
-            this.peckError();
+    listen(error, sound) {
+        if (error) throw error;
+        this.#source += sound;
+    }
+
+    told() {
+        try {
+            const { commands, jumps } = parse(this.#source);
+            this.#execute(commands, jumps);
+            return this.#result;
+        } finally {
+            this.#source = '';
+            if (this.#resetAfterRead) this.cleanBrain();
         }
+    }
 
-        // can you do it a bit deeper?
-        if (sound.length > 1) {
-            var self = this;
-
-            // great.. no more IE 8- here..
-            sound.split('').forEach(function (piece) {
-                self.listen(error, piece);
-            });
+    #execute(commands, jumps) {
+        const cells = this.#cells;
+        for (let pc = 0; pc < commands.length; pc++) {
+            const pointer = this.#pointer;
+            switch (commands[pc]) {
+                case 'Ko':
+                    cells[pointer] = (cells[pointer] + 1) & 0xff;
+                    break;
+                case 'kO':
+                    cells[pointer] = (cells[pointer] - 1) & 0xff;
+                    break;
+                case 'Kudah':
+                    if (++this.#pointer === cells.length) cells.push(0);
+                    break;
+                case 'kudah':
+                    if (pointer === 0) throw new RangeError('Cannot move left of the first cell');
+                    this.#pointer--;
+                    break;
+                case 'Kukarek':
+                    this.#result += String.fromCharCode(cells[pointer]);
+                    break;
+                case 'Kud':
+                    if (cells[pointer] === 0) pc = jumps.get(pc);
+                    break;
+                case 'kud':
+                    if (cells[pointer] !== 0) pc = jumps.get(pc);
+                    break;
+            }
         }
-
-        // ignore incomprehensible sounds plz
-        if (!this.filter.test(sound)) {
-            return;
-        }
-
-        var buffer = this.word + sound;
-
-        if (buffer === 'Ko') {
-            this.level > 0
-                ? this.remember(buffer)
-                : this.increasePlz();
-
-            this.forget();
-        }
-        else if (buffer === 'kO') {
-            this.level > 0
-                ? this.remember(buffer)
-                : this.decreasePlz();
-
-            this.forget();
-        }
-        else if (buffer === 'Kudah') {
-            this.level > 0
-                ? this.remember(buffer)
-                : this.currentPosition++;
-
-            this.forget();
-        }
-        else if (buffer === 'kudah') {
-            this.level > 0
-                ? this.remember(buffer)
-                : this.currentPosition--;
-
-            this.forget();
-        }
-        else if (this.word === 'Kud' && sound !== 'a') {
-            this.stack[++this.level] = [];
-            this.forget(sound);
-        }
-        else if (this.word === 'kud' && sound !== 'a') {
-            this.repeat();
-            this.level--;
-            this.forget(sound);
-        }
-        else if (buffer === 'Kukarek') {
-            this.level > 0
-                ? this.remember(buffer)
-                : this.success();
-
-            this.forget();
-        }
-        else {
-            this.word += sound;
-        }
-    };
-
-    Petooh.prototype.repeat = function () {
-        var self = this;
-
-        while (this.brain[this.currentPosition] > 0) {
-            this.stack[this.level].forEach(function (word) {
-                if      (word === 'Ko')      { self.increasePlz(); }
-                else if (word === 'kO')      { self.decreasePlz(); }
-                else if (word === 'Kudah')   { self.currentPosition++; }
-                else if (word === 'kudah')   { self.currentPosition--; }
-                else if (word === 'Kukarek') { self.success(); }
-            });
-        }
-    };
-
-    // catch some error
-    Petooh.prototype.peckError = function () {
-        throw new Error('peck-peck');
-    };
-
-    Petooh.prototype.forget = function (sound) {
-        this.word = sound === void 0 ? '' : sound;
-    };
-
-    Petooh.prototype.increasePlz = function () {
-        this.brain[this.currentPosition] === void 0
-            ? this.brain[this.currentPosition] = 1
-            : this.brain[this.currentPosition]++;
-    };
-
-    Petooh.prototype.decreasePlz = function () {
-        this.brain[this.currentPosition] === void 0
-            ? this.brain[this.currentPosition] = 1
-            : this.brain[this.currentPosition]--;
-    };
-
-    Petooh.prototype.remember = function (word) {
-        if (!this.stack[this.level]) {
-            this.peckError();
-        }
-
-        this.stack[this.level].push(word);
-    };
-
-    Petooh.prototype.success = function () {
-        this.result += String.fromCharCode(this.brain[this.currentPosition]);
-    };
-
-    Petooh.prototype.told = function () {
-        var result = this.result;
-
-        if (this.options.cleanBrain) {
-            this.cleanBrain();
-        }
-
-        return result;
-    };
-
-    return Petooh;
-}));
+    }
+}

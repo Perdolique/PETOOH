@@ -1,21 +1,21 @@
-### DESCRIPTION
+# PETOOH in Ruby
 
-PETOOH interpreter written in [Ruby](http://ruby-lang.org).
+Use Ruby 4.1.0. The tests use Minitest, which comes with Ruby.
 
-### DEPENDS
+Run these commands from the `Ruby` directory.
 
-[Ruby](http://ruby-lang.org) 1.9.3 or higer.
+```sh
+ruby petooh.rb ../test.koko
+ruby petooh.rb --help
+ruby test_petooh.rb
+```
 
-### USAGE
+The example prints `PETOOH` without a trailing newline.
 
-To run:
+Memory grows in both directions.
 
-    ~$ ruby petooh.rb file
+The parser skips text between commands. It ignores `K-o` and recognises `Ko`.
 
-To get some help:
+The interpreter reports errors on stderr and exits with code 1.
 
-    ~$ ruby petooh.rb -h
-
-### VERSION
-
-It is compiled from [petooh-gpl](https://github.com/LavirtheWhiolet/petooh-gpl), commit [384cd996a2c7246d2a9905b3e9f24c5eb941539d on Wed Dec 10 02:02:00 2014 +0500](https://github.com/LavirtheWhiolet/petooh-gpl/commit/384cd996a2c7246d2a9905b3e9f24c5eb941539d).
+The original Ruby interpreter came from [petooh-gpl at commit 384cd99](https://github.com/LavirtheWhiolet/petooh-gpl/commit/384cd996a2c7246d2a9905b3e9f24c5eb941539d).

@@ -1,29 +1,34 @@
-### USAGE
+# PETOOH interpreter and debugger
 
-#### Prerequisites
-install [dotnet 8 sdk](https://dotnet.microsoft.com/en-us/download)
+Install the [.NET 11 SDK](https://dotnet.microsoft.com/download/dotnet/11.0).
 
-#### Simple use
-```
-dotnet run ../test.koko -d
-```
-Here and in the following sections use ```-d``` option to start debug session (can be omitted to just run interpreter)
+Run these commands from the `CSharpWithDebug` directory.
 
-#### Build and Use
-##### Simple build and use
-```
-dotnet build
+## Run
+
+```sh
+dotnet run -- ../test.koko
 ```
 
-```
-dotnet ./bin/Debug/net8.0/petooh.dll ../test.koko -d
+The example prints `PETOOH`. To step through it in a terminal, add `-d`.
+
+```sh
+dotnet run -- ../test.koko -d
 ```
 
-##### Optimized build and use
-```
+The bars mark the next command and the current memory cell.
+
+Press any key to step or to exit after the final command.
+
+## Release build
+
+```sh
 dotnet build -c Release
+dotnet bin/Release/net11.0/petooh.dll ../test.koko
 ```
 
-```
-dotnet ./bin/Release/net8.0/petooh.dll ../test.koko -d
+## Tests
+
+```sh
+dotnet test --project tests
 ```

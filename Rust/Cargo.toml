@@ -2,17 +2,16 @@
 name = "koko"
 description = "Petooh interpreter written in Rust"
 version = "1.0.0"
-edition = "2021"
+edition = "2024"
+rust-version = "1.101"
 
 [dependencies]
-anyhow = "1"
-log = "0.4"
-smallvec = "1.10"
-smol_str = "0.1"
+anyhow = "1.0.105"
+log = "0.4.35"
 
 [dependencies.env_logger]
-version = "0.10"
-default-features = false 
+version = "0.11.13"
+default-features = false
 features = ["auto-color"]
 
 [profile.dev]

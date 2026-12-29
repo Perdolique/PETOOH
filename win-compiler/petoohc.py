@@ -1,148 +1,167 @@
-#!python3
-import subprocess, os, sys
+#!/usr/bin/env python3
+import os
+import re
+import shutil
+import subprocess
+import sys
+from pathlib import Path
+from tempfile import TemporaryDirectory
 
-VALID_CHARS = "adehkKoOru"
+COMMAND = re.compile(r"Kudah|kudah|Kukarek|Ko|kO|Kud|kud")
 
-OP_INC, OP_DEC, OP_INCPTR, OP_DECPTR, OP_OUT, OP_JMP, OP_RET = range(7)
-COMMANDS = ['Ko', 'kO', 'Kudah', 'kudah', 'Kukarek', 'Kud', 'kud']
+HEADER = """format PE64 console
+entry start
+include 'win64a.inc'
 
-def parse(code):
-    code = filter(VALID_CHARS.__contains__, code)
+section '.bss' data readable writeable
+    written dd ?
+    tape rb 65535
+    tape_end:
 
+section '.text' code readable executable
+start:
+    sub rsp, 8
+    invoke GetStdHandle, STD_OUTPUT_HANDLE
+    mov rdi, rax
+    lea rbx, [tape]
+    lea rbp, [tape_end]
+    lea rsi, [tape + 32767]
+"""
+
+FOOTER = """
+    invoke ExitProcess, 0
+failed:
+    invoke ExitProcess, 1
+
+proc write_byte
+    invoke WriteFile, rdi, rsi, 1, written, 0
+    test eax, eax
+    jz failed
+    cmp [written], 1
+    jne failed
+    ret
+endp
+
+section '.idata' import data readable writeable
+    library kernel32, 'KERNEL32.DLL'
+    include 'api/kernel32.inc'
+
+section '.reloc' fixups data readable discardable
+    if $ = $$
+        dd 0, 8
+    end if
+"""
+
+
+def parse(code: str) -> list[str]:
+    code = re.sub(r"[^adehkKoOru]+", "", code)
     commands = []
-    command, buffer = "", ""
-
-    for c in code:
-        buffer = command + c
-
-        if command in (COMMANDS[OP_JMP], COMMANDS[OP_RET]) and c != 'a':
-            commands.append(command)
-            command = c
-        elif buffer in COMMANDS and buffer not in (COMMANDS[OP_JMP], COMMANDS[OP_RET]):
-            commands.append(buffer)
-            command = ""
-        else:
-            command += c
-
+    offset = 0
+    while offset < len(code):
+        token = COMMAND.prefixmatch(code, offset)
+        if token is None:
+            raise ValueError(f"Invalid command at instruction {len(commands) + 1}")
+        commands.append(token[0])
+        offset = token.end()
     return commands
 
-def main():
-    incCount, decCount = 0, 0 #kokoptimisation of KoKokOkO
-    whileIds = []
-    whileId = 0
 
-    command = ""
-    inputFileName = sys.argv[1]
-    # temp *.asm file
-    tempFileName = inputFileName[0:-5]+".asm"
+def generate(code: str) -> str:
+    lines = [HEADER]
+    openings = []
+    delta = 0
+    for index, command in enumerate(parse(code), start=1):
+        if command in ("Ko", "kO"):
+            delta += 1 if command == "Ko" else -1
+            continue
 
-    inputFile = open(inputFileName)
-    tempFile = open(tempFileName,'w')
+        if delta % 256:
+            lines.append(f"    add byte [rsi], {delta % 256}")
+        delta = 0
 
-    def append(s):
-        tempFile.write(s+'\n')
+        match command:
+            case "Kudah":
+                lines.append("    inc rsi\n    cmp rsi, rbp\n    jae failed")
+            case "kudah":
+                lines.append("    dec rsi\n    cmp rsi, rbx\n    jb failed")
+            case "Kukarek":
+                lines.append("    call write_byte")
+            case "Kud":
+                openings.append(index)
+                lines.append(
+                    f"loop_{index}:\n    cmp byte [rsi], 0\n    je end_{index}"
+                )
+            case "kud":
+                if not openings:
+                    raise ValueError(f"Unexpected kud at instruction {index}")
+                start = openings.pop()
+                lines.append(f"    jmp loop_{start}\nend_{start}:")
 
-    # exe file head
-    append('''
-    format PE console
-    entry start
-    include 'win32a.inc'
-
-    section '.data' data readable writeable
-    outv db 0
-    nll db 0; null terminator for string
-
-    section '.data?' data readable writeable
-    mem rb 65535
-
-    section '.code' code readable executable
-    start:
-    mov esi, mem
-    add esi, 32767
-    ''')
-
-    for command in parse(inputFile.read()):
-
-        if incCount != 0 and command != COMMANDS[OP_INC]:
-            append('add byte [esi], '+str(incCount))
-            incCount = 0
-        elif decCount != 0 and command != COMMANDS[OP_DEC]:
-            append('sub byte [esi], '+str(decCount))
-            decCount = 0
+    if openings:
+        raise ValueError(f"Unmatched Kud at instruction {openings[-1]}")
+    lines.append(FOOTER)
+    return "\n".join(lines)
 
 
-        if command == COMMANDS[OP_INC]:
-            incCount += 1
+def assemble(assembly: str, output: Path, directory: str | None) -> None:
+    if directory is None:
+        executable = shutil.which("fasm.exe")
+        if not executable:
+            raise FileNotFoundError("Cannot find fasm.exe")
+        fasm = Path(executable)
+    else:
+        fasm = Path(directory) / "fasm.exe"
+    fasm = fasm.resolve()
+    if not fasm.is_file():
+        raise FileNotFoundError("Cannot find fasm.exe")
 
-        elif command == COMMANDS[OP_DEC]:
-            decCount += 1
+    env = os.environ.copy()
+    include = fasm.parent / "INCLUDE"
+    if directory is not None or include.is_dir():
+        env["INCLUDE"] = str(include)
 
-        # Input available only in PETOOH Enterprise Edition
-        #elif command == ',':
-        #    append('ccall [getchar]')
-        #    append('mov byte [esi], al')
+    with TemporaryDirectory(dir=output.parent) as temp:
+        work = Path(temp)
+        (work / "program.asm").write_text(assembly, encoding="ascii")
+        subprocess.run(
+            [fasm, "program.asm", "program.exe"],
+            cwd=work,
+            env=env,
+            check=True,
+            stdout=subprocess.DEVNULL,
+        )
+        (work / "program.exe").replace(output)
 
-        elif command == COMMANDS[OP_OUT]:
-            append('mov ah, byte [esi]')
-            append('mov [outv], ah')
-            append('ccall [printf], outv')
 
-        elif command == COMMANDS[OP_JMP]:
-            whileId+=1
-            whileIds.append(whileId)
-            s = 'while_kokokopen_'+str(whileId)+''':
-                cmp byte [esi], 0
-                je while_kokoklose_'''+str(whileId)
-            append(s)
+def main() -> int:
+    if len(sys.argv) not in (2, 3) or not sys.argv[1]:
+        print("Usage: python petoohc.py <file.koko> [fasm-directory]", file=sys.stderr)
+        return 1
 
-        elif command == COMMANDS[OP_RET]:
-            wid = whileIds.pop()
-            append('jmp while_kokokopen_'+str(wid))
-            append('while_kokoklose_'+str(wid)+':')
+    path = sys.argv[1]
+    try:
+        with open(path, encoding="ascii", errors="ignore") as source_file:
+            code = source_file.read()
+    except OSError:
+        print(f"Cannot read file: {path}", file=sys.stderr)
+        return 1
 
-        elif command == COMMANDS[OP_DECPTR]:
-            append('add esi, 1')
-
-        elif command == COMMANDS[OP_INCPTR]:
-            append('sub esi, 1')
-
-    # end of exe file
-    append('''
-
-    ccall   [getchar]
-    stdcall [ExitProcess],0
-    ;====================================
-    section '.idata' import data readable
-    ;====================================
-
-    library kernel,'kernel32.dll',\
-        msvcrt,'msvcrt.dll'
-
-    import  kernel,\
-        ExitProcess,'ExitProcess'
-
-    import  msvcrt,\
-        printf,'printf',\
-        getchar,'_getch'
-    ''')
-
-    inputFile.close()
-    tempFile.close()
-
-    # put env vars
-    if len(sys.argv) == 3:
-        os.putenv('include', sys.argv[2]+"/INCLUDE")   # 'D:/bf/FASM/INCLUDE'
-        os.putenv('PATH', sys.argv[2]+"/")   # 'D:/bf/FASM', folder with fasm.exe
+    source = Path(path)
+    output = source.with_suffix(".exe")
+    if output == source:
+        print("The output would overwrite the source file", file=sys.stderr)
+        return 1
 
     try:
-        subprocess.call(["fasm.exe", tempFileName])
-    except Exception as e:
-        print("Can't run fasm.exe")
-        print(e)
+        assemble(generate(code), output, sys.argv[2] if len(sys.argv) == 3 else None)
+    except subprocess.CalledProcessError as error:
+        print(f"FASM failed with exit code {error.returncode}", file=sys.stderr)
+        return 1
+    except (OSError, ValueError) as error:
+        print(error, file=sys.stderr)
+        return 1
+    return 0
 
-    
+
 if __name__ == "__main__":
-    if len(sys.argv) in (2, 3):
-        main()
-    else:
-        print("\n    USAGE: petoohc.py /path/to/file.koko [/path/to/fasm]")
+    raise SystemExit(main())

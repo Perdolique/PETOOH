@@ -1,0 +1,12 @@
+<Project Sdk="MSTest.Sdk/4.5.3">
+  <PropertyGroup>
+    <TargetFramework>net11.0</TargetFramework>
+    <TestingExtensionsProfile>None</TestingExtensionsProfile>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <Compile Include="Tests.fs" />
+    <ProjectReference Include="../Petooh.fsproj" />
+    <None Include="../../test.koko" Link="test.koko" CopyToOutputDirectory="PreserveNewest" />
+  </ItemGroup>
+</Project>

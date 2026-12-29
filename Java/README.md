@@ -1,22 +1,24 @@
-petooc – a fundamentally new PETOOH-to-Java bytecode compiler
-====================================================
+# petooc – PETOOH to Java bytecode compiler
 
-How to build compiler
----------------------
-```bash
-./gradlew shadowJar
-```
-Output file placed in 
-```
-build/libs/petooc.jar
+Use JDK 27 to build the compiler and run the generated classes.
+
+Run these commands from `Java`. On Windows, use `gradlew.bat`.
+
+## Build and test
+
+```sh
+./gradlew build
 ```
 
-How to compile PETOOH programs
-------------------------------
-```
-java -jar ./petooc.jar test.koko
-```
-Output file would be test.class, then you can run it
-```
+To build only the compiler, run `./gradlew jar`.
+
+## Compile and run
+
+```sh
+java -jar build/libs/petooc.jar ../test.koko
 java test
 ```
+
+The compiler writes `test.class` to the current directory.
+
+The class runs without the compiler JAR and prints `PETOOH`.

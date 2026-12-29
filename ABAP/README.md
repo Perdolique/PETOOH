@@ -1,10 +1,26 @@
-### DESCRIPTION
-SAP R/3 ABAP Enterprise PETOOH Interpreter
+# PETOOH in ABAP
 
-### DEPENDS
-SAP Kernel version 6+
+Target SAP S/4HANA 2025 FPS02 with Standard ABAP and SAP GUI.
 
-### USAGE
-1. copy and paste source into your report
-2. activate
-3. run
+Create an executable program named `ZPETOOH` in your SAP system.
+
+Replace its source with [petooh.abap](petooh.abap) and activate it.
+
+Run the report in SAP GUI and select a UTF-8 `.koko` file.
+
+The [repository example](../test.koko) prints `PETOOH`.
+
+The pointer starts at the first of 65,535 cells. Each cell holds one byte.
+
+## Tests
+
+Run ABAP Unit on `ZPETOOH` in SAP. The test class calls the interpreter directly.
+
+To run the same tests without SAP, use Node.js 26 and Git in this directory.
+
+```sh
+npm ci
+npm test
+```
+
+The test command downloads open-abap-core and translates the classes into JavaScript. It excludes the SAP GUI code from `START-OF-SELECTION` onwards.

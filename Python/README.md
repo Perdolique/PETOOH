@@ -1,9 +1,14 @@
-### DESCRIPTION
+# PETOOH in Python
 
-PETOOH interpreter written in [Python](http://python.org/).
+Use Python 3.15.3. No external packages are required.
 
-### USAGE
+Run these commands from the `Python` directory.
 
+```sh
+python petooh.py ../test.koko
+python -m unittest
 ```
-    ~$ python petooh.py file
-```
+
+The example prints `PETOOH` without a trailing newline.
+
+The interpreter reports errors on stderr and exits with code 1.

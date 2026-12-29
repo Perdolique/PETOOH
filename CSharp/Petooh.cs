@@ -1,150 +1,132 @@
-using System;
-using System.Collections.Generic;
-using System.Linq;
+using System.Text;
 using System.Text.RegularExpressions;
 
-namespace Petooh
+namespace Petooh;
+
+internal sealed partial class Petooh
 {
-    class Petooh
+    private static readonly string[] Commands = ["Kudah", "kudah", "Kukarek", "Ko", "kO", "Kud", "kud"];
+    private readonly byte[] _cells = new byte[32_768];
+    private readonly StringBuilder _output = new();
+    private int _pointer;
+
+    public string Told => _output.ToString();
+
+    [GeneratedRegex("[^adehkKoOru]+")]
+    private static partial Regex Separators { get; }
+
+    private static string ReadCommand(ReadOnlySpan<char> source, int index)
     {
-        private List<string>[] stack = new List<string>[32000];
-        private int level = 0;
-        private int currentPosition = 0;
-        private string word = string.Empty;
-        private Regex filter = new Regex(@"[^adehkKoOru]");
-
-        private int?[] brain = new int?[1 << 16 - 1];
-        private string result = string.Empty;
-
-        private Dictionary<string, Action> OpCodes { get; set; }
-
-        public Petooh()
+        foreach (var command in Commands)
         {
-            OpCodes = new Dictionary<string, Action>
-                      {
-                          {"Ko",()=>IncreasePlz()},
-                          {"kO",()=>DecreasePlz()},
-                          {"Kudah",()=>++currentPosition},
-                          {"kudah",()=>--currentPosition},
-                          {"Kukarek",()=>Success()}
-                      };
+            if (source.StartsWith(command, StringComparison.Ordinal))
+                return command;
         }
 
-        // ears of your rooster
-        public void Listen(string sound)
+        throw new InvalidDataException($"Invalid command at instruction {index + 1}.");
+    }
+
+    private static List<(string Command, int Jump)> Parse(string source)
+    {
+        var remaining = Separators.Replace(source, "").AsSpan();
+        var program = new List<(string Command, int Jump)>();
+        var openings = new Stack<int>();
+
+        while (!remaining.IsEmpty)
         {
-            sound=filter.Replace(sound, "");
-            foreach (var piece in sound.Select(x => x.ToString()))
+            var index = program.Count;
+            var command = ReadCommand(remaining, index);
+            remaining = remaining[command.Length..];
+            var jump = 0;
+            if (command == "Kud")
             {
-                var buffer = word + piece;
-
-                if (word == "Kud" && piece != "a")
-                {
-                    stack[++level] = new List<string>();
-                    Forget(piece);
-                }
-                else if (word == "kud" && piece != "a")
-                {
-                    Repeat();
-                    --level;
-                    Forget(piece);
-                }
-                else if (OpCodes.ContainsKey(buffer))
-                {
-                    if (level > 0)
-                    {
-                        Remember(buffer);
-                    }
-                    else
-                    {
-                        OpCodes[buffer]();
-                    }
-
-                    Forget(null);
-                }
-                else
-                {
-                    word += piece;
-                }
+                openings.Push(index);
             }
-        }
-
-        void Repeat()
-        {
-            while (brain[currentPosition] > 0)
+            else if (command == "kud")
             {
-                foreach(var word in stack[level])
-                {
-                    if (OpCodes.ContainsKey(word))
-                    {
-                        OpCodes[word]();
-                    }
-                }
+                if (!openings.TryPop(out jump))
+                    throw new InvalidDataException($"Unexpected kud at instruction {index + 1}.");
+
+                program[jump] = ("Kud", index);
             }
+
+            program.Add((command, jump));
         }
 
-        // catch some error
-        void PeckError()
-        {
-            throw new Exception("peck-peck");
-        }
+        if (openings.TryPeek(out var start))
+            throw new InvalidDataException($"Unmatched Kud at instruction {start + 1}.");
 
-        void Forget(string sound)
-        {
-            word = sound ?? "";
-        }
+        return program;
+    }
 
-        void IncreasePlz()
+    public void Listen(string source)
+    {
+        var program = Parse(source);
+        for (var pc = 0; pc < program.Count; pc++)
         {
-            brain[currentPosition] = (brain[currentPosition] ?? 0) + 1;
-        }
-
-        void DecreasePlz()
-        {
-            brain[currentPosition] = (brain[currentPosition] ?? 2) - 1;
-        }
-
-        void Remember(string word)
-        {
-            if (level >= stack.Length)
+            var (command, jump) = program[pc];
+            switch (command)
             {
-                PeckError();
-            }
-            stack[level].Add(word);
-        }
-
-        void Success()
-        {
-            result += Convert.ToChar(brain[currentPosition]);
-        }
-
-        public string Told
-        {
-            get
-            {
-                return result;
+                case "Ko":
+                    _cells[_pointer]++;
+                    break;
+                case "kO":
+                    _cells[_pointer]--;
+                    break;
+                case "Kudah":
+                    if (_pointer == _cells.Length - 1)
+                        throw new InvalidDataException("Cannot move right of the last cell.");
+                    _pointer++;
+                    break;
+                case "kudah":
+                    if (_pointer == 0)
+                        throw new InvalidDataException("Cannot move left of the first cell.");
+                    _pointer--;
+                    break;
+                case "Kukarek":
+                    _output.Append((char)_cells[_pointer]);
+                    break;
+                case "Kud" when _cells[_pointer] == 0:
+                case "kud" when _cells[_pointer] != 0:
+                    pc = jump;
+                    break;
             }
         }
     }
+}
 
-    class Program
+internal static class Program
+{
+    private static int Main(string[] args)
     {
-        static void Main(string[] args)
+        if (args.Length != 1 || args[0].Length == 0)
         {
-            if (args.Length > 0)
-            {
-                var pet = new Petooh();
+            Console.Error.WriteLine("Usage: dotnet Petooh.dll <file.koko>");
+            return 1;
+        }
 
-                pet.Listen(System.IO.File.ReadAllText(args[0]));
-                Console.WriteLine(pet.Told);
-            }
-            else
-            {
-                Console.WriteLine("USAGE: Petooh.exe /path/to/file.koko");
-            }
-            Console.WriteLine();
-            Console.WriteLine("Press ANY key");
-            Console.ReadKey();
+        string source;
+        try
+        {
+            source = File.ReadAllText(args[0]);
+        }
+        catch (Exception error) when (error is IOException or UnauthorizedAccessException or ArgumentException or NotSupportedException)
+        {
+            Console.Error.WriteLine("Cannot read the program file. Check the path and permissions.");
+            return 1;
+        }
+
+        try
+        {
+            var pet = new Petooh();
+            pet.Listen(source);
+            Console.Write(pet.Told);
+            return 0;
+        }
+        catch (InvalidDataException error)
+        {
+            Console.Error.WriteLine(error.Message);
+            return 1;
         }
     }
 }

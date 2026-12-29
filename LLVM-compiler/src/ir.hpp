@@ -1,13 +1,12 @@
-#ifndef IR_HPP
-#define IR_HPP
+#pragma once
 
 #include "instr.hpp"
 
-#include <memory>
+#include <span>
 
-#include <llvm/IR/Module.h>
+namespace llvm {
+class Module;
+}
 
-std::unique_ptr<llvm::Module> createMainLlvmModule(uint64_t const byteCount,
-                                                   InstrList const &instrs);
-
-#endif // IR_HPP
+void emitProgram(llvm::Module &module, std::span<const Instr> instructions,
+                 unsigned byteCount);

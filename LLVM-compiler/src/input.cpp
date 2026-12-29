@@ -1,136 +1,74 @@
 #include "input.hpp"
 
 #include <algorithm>
-#include <sstream>
-#include <string>
-
 #include <cctype>
-#include <cstdint>
-#include <cstdlib>
-#include <cstring>
+#include <format>
+#include <istream>
+#include <iterator>
+#include <string_view>
 
 namespace {
-// Algorithm correctness depends on the instruction order
-// in FOR_EACH_INSTRUCTION macro:
-// an instruction that is a prefix of another one must not be located first.
-Instr takeInstr(std::string const &line, size_t &startPos) {
-#define CHECK_INSTR(INSTR, STR)                                                \
-  {                                                                            \
-    size_t const instrLen = strlen(STR);                                       \
-    if (startPos + instrLen <= line.size() &&                                  \
-        line.compare(startPos, instrLen, STR) == 0) {                          \
-      startPos += instrLen;                                                    \
-      return Instr::INSTR;                                                     \
-    }                                                                          \
-  }
-  FOR_EACH_INSTRUCTION(CHECK_INSTR)
-#undef CHECK_INSTR
-  return Instr::UNKNOWN;
-}
-
-struct InstrToken {
-  Instr instr;
-  size_t lineIdx;
-  size_t firstCharIdx;
+struct Command {
+  std::string_view text;
+  Instr instruction;
 };
 
-using InstrTokenList = std::vector<InstrToken>;
+// Match pointer moves before the loop commands that prefix them.
+constexpr Command commands[] = {
+    {"Kudah", Instr::INC_POS},  {"kudah", Instr::DEC_POS},
+    {"Ko", Instr::INC_BYTE},    {"kO", Instr::DEC_BYTE},
+    {"Kukarek", Instr::OUTPUT}, {"Kud", Instr::LOOP_START},
+    {"kud", Instr::LOOP_END},
+};
 
-void showErrorMessageAndExit(std::string const &errorMessage) {
-  std::cerr << errorMessage << std::endl;
-  exit(EXIT_FAILURE);
-}
+struct Position {
+  std::size_t line;
+  std::size_t column;
+};
+} // namespace
 
-bool isIgnored(char const chr) { return isspace(chr) || chr == '-'; }
-
-std::string const formatCharPosition(size_t const lineIdx,
-                                     size_t const chrIdx) {
-  return std::to_string(lineIdx + 1) + ":" + std::to_string(chrIdx + 1);
-}
-
-InstrTokenList readInstructions(std::istream &in) {
-  InstrTokenList tokens;
-
-  size_t lineIdx = 0;
+std::expected<std::vector<Instr>, std::string>
+readAndCheckInstructions(std::istream &input) {
+  std::vector<Instr> instructions;
+  std::vector<Position> openings;
+  std::string errors;
   std::string line;
-  while (std::getline(in, line)) {
-    size_t chrIdx = 0;
-    while (chrIdx < line.size()) {
-      char const chr = line[chrIdx];
-      if (isIgnored(chr)) {
-        ++chrIdx;
+  for (std::size_t number = 1; std::getline(input, line); ++number) {
+    std::string_view rest = line;
+    while (!rest.empty()) {
+      if (rest.front() == '-' ||
+          std::isspace(static_cast<unsigned char>(rest.front()))) {
+        rest.remove_prefix(1);
         continue;
       }
 
-      Instr const instr = takeInstr(line, chrIdx); // changes chrIdx
-      if (instr == Instr::UNKNOWN) {
-        showErrorMessageAndExit("Illegal character at line " +
-                                formatCharPosition(lineIdx, chrIdx));
+      const auto column = line.size() - rest.size() + 1;
+      const auto *command = std::ranges::find_if(
+          commands, [rest](auto &cmd) { return rest.starts_with(cmd.text); });
+      if (command == std::end(commands))
+        return std::unexpected(
+            std::format("Illegal character at line {}:{}", number, column));
+
+      if (command->instruction == Instr::LOOP_START) {
+        openings.push_back({number, column});
+      } else if (command->instruction == Instr::LOOP_END) {
+        if (openings.empty())
+          errors +=
+              std::format("Unopened loop at line {}:{}\n", number, column);
+        else
+          openings.pop_back();
       }
-
-      tokens.push_back({instr, lineIdx, chrIdx});
-    }
-
-    ++lineIdx;
-  }
-
-  return tokens;
-}
-
-std::string createLoopsErrorMessage(InstrTokenList const &unclosedLoops,
-                                    InstrTokenList const &unopenedLoops) {
-  std::ostringstream errStream;
-  for (auto const &token : unopenedLoops) {
-    errStream << "Unopened loop at line "
-              << formatCharPosition(token.lineIdx, token.firstCharIdx) << '\n';
-  }
-  for (size_t i = 0; i < unclosedLoops.size(); ++i) {
-    if (i > 0) {
-      errStream << '\n';
-    }
-    InstrToken const &token = unclosedLoops[i];
-    errStream << "Unclosed loop at line "
-              << formatCharPosition(token.lineIdx, token.firstCharIdx);
-  }
-  return errStream.str();
-}
-
-void checkLoops(InstrTokenList const &instrTokens) {
-  InstrTokenList unclosedLoops;
-  InstrTokenList unopenedLoops;
-  for (auto const &token : instrTokens) {
-    switch (token.instr) {
-    case Instr::LOOP_START:
-      unclosedLoops.push_back(token);
-      break;
-    case Instr::LOOP_END:
-      if (unclosedLoops.empty()) {
-        unopenedLoops.push_back(token);
-      } else {
-        unclosedLoops.pop_back();
-      }
-      break;
-    default:
-      break;
+      instructions.push_back(command->instruction);
+      rest.remove_prefix(command->text.size());
     }
   }
-
-  if (unclosedLoops.empty() && unopenedLoops.empty()) {
-    return;
+  if (input.bad())
+    return std::unexpected("Failed to read input file");
+  for (const auto &[number, column] : openings)
+    errors += std::format("Unclosed loop at line {}:{}\n", number, column);
+  if (!errors.empty()) {
+    errors.pop_back();
+    return std::unexpected(errors);
   }
-
-  showErrorMessageAndExit(
-      createLoopsErrorMessage(unclosedLoops, unopenedLoops));
-}
-}
-
-InstrList readAndCheckInstructions(std::istream &in) {
-  InstrTokenList const tokens(readInstructions(in));
-  checkLoops(tokens);
-
-  InstrList instrs(tokens.size());
-  transform(tokens.begin(), tokens.end(), instrs.begin(),
-            [](InstrToken const &token) { return token.instr; });
-
-  return instrs;
+  return instructions;
 }

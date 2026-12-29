@@ -1,101 +1,103 @@
 <?php
 
-  class Interpreter {
+declare(strict_types=1);
 
-    const OP_INC = "Ko";
-    const OP_DEC = "kO";
-    const OP_INCPTR = "Kudah";
-    const OP_DECPTR = "kudah";
-    const OP_OUT = "Kukarek";
-    const OP_JMP = "Kud";
-    const OP_RET = "kud";
-    const VALID_CHARS = "adehkKoOru";
+final class Interpreter
+{
+    private const string COMMAND = '/Kudah|kudah|Kukarek|Ko|kO|Kud|kud/A';
 
-    private $cells = [];
-    private $cellptr = 0;
-    private $stack = [];
-    private $level = 0;
+    private function parse(string $source): array
+    {
+        $code = preg_replace('/[^adehkKoOru]+/', '', $source);
+        $commands = [];
+        $openings = [];
+        $jumps = [];
+        $offset = 0;
 
-    private function _push ($instruction) {
-      $this->stack[$this->level][] = $instruction;
+        while ($offset < strlen($code)) {
+            $index = count($commands);
+            if (!preg_match(self::COMMAND, $code, $match, offset: $offset)) {
+                throw new InvalidArgumentException('Invalid command at instruction ' . ($index + 1));
+            }
+
+            $command = $match[0];
+            if ($command === 'Kud') {
+                $openings[] = $index;
+            } elseif ($command === 'kud') {
+                $start = array_pop($openings);
+                if ($start === null) {
+                    throw new InvalidArgumentException('Unexpected kud at instruction ' . ($index + 1));
+                }
+                $jumps[$start] = $index;
+                $jumps[$index] = $start;
+            }
+            $commands[] = $command;
+            $offset += strlen($command);
+        }
+
+        if ($openings !== []) {
+            throw new InvalidArgumentException('Unmatched Kud at instruction ' . (array_last($openings) + 1));
+        }
+        return [$commands, $jumps];
     }
 
-    private function _loop () {
-      while ($this->cells[$this->cellptr] > 0)
-        foreach ($this->stack[$this->level] as $instruction)  {
-        if (!array_key_exists($this->cellptr, $this->cells))
-          $this->cells[$this->cellptr] = 0;
-        if ($instruction == self::OP_INC) $this->cells[$this->cellptr] += 1;
-        elseif ($instruction == self::OP_DEC) $this->cells[$this->cellptr] -= 1;
-        elseif ($instruction == self::OP_INCPTR) $this->cellptr += 1;
-        elseif ($instruction == self::OP_DECPTR) $this->cellptr -= 1;
-        elseif ($instruction == self::OP_OUT) print(chr($this->cells[$this->cellptr]));
-      }
+    public function evaluate(string $code): void
+    {
+        [$commands, $jumps] = $this->parse($code);
+        $cells = [0];
+        $pointer = 0;
+
+        for ($pc = 0; $pc < count($commands); ++$pc) {
+            switch ($commands[$pc]) {
+                case 'Ko':
+                    $cells[$pointer] = ($cells[$pointer] + 1) & 0xff;
+                    break;
+                case 'kO':
+                    $cells[$pointer] = ($cells[$pointer] - 1) & 0xff;
+                    break;
+                case 'Kudah':
+                    ++$pointer;
+                    $cells[$pointer] ??= 0;
+                    break;
+                case 'kudah':
+                    if ($pointer === 0) {
+                        throw new OutOfBoundsException('Cannot move left of the first cell');
+                    }
+                    --$pointer;
+                    break;
+                case 'Kukarek':
+                    echo chr($cells[$pointer]);
+                    break;
+                case 'Kud':
+                    if ($cells[$pointer] === 0) {
+                        $pc = $jumps[$pc];
+                    }
+                    break;
+                case 'kud':
+                    if ($cells[$pointer] !== 0) {
+                        $pc = $jumps[$pc];
+                    }
+                    break;
+            }
+        }
     }
+}
 
-    public function evaluate ($code) {
-      $code = str_split(preg_replace("/[^" . self::VALID_CHARS . "]*/", '', $code));
-      $buffer = '';
+if ($argc !== 2 || $argv[1] === '') {
+    fwrite(STDERR, "Usage: php petooh.php <file.koko>\n");
+    exit(1);
+}
 
-      foreach ($code as $char) {
-        $instruction = $buffer . $char;
+$path = $argv[1];
+$source = is_dir($path) ? false : @file_get_contents($path);
+if ($source === false) {
+    fwrite(STDERR, "Cannot read file: $path\n");
+    exit(1);
+}
 
-        if (!array_key_exists($this->cellptr, $this->cells))
-          $this->cells[$this->cellptr] = 0;
-
-        if ($instruction == self::OP_INC) {
-          $buffer = '';
-          if ($this->level > 0) 
-            $this->_push($instruction);
-          else 
-            $this->cells[$this->cellptr] += 1;
-        } elseif ($instruction == self::OP_DEC) {
-            $buffer = '';
-            if ($this->level > 0)
-                $this->_push($instruction);
-            else
-                $this->cells[$this->cellptr] -= 1;
-        } elseif ($instruction == self::OP_INCPTR) {
-            $buffer = '';
-            if ($this->level > 0)
-                $this->_push($instruction);
-            else
-                $this->cellptr += 1;
-        } elseif ($instruction == self::OP_DECPTR) {
-            $buffer = '';
-            if ($this->level > 0) 
-                $this->_push($instruction);
-            else
-                $this->cellptr -= 1;
-        } elseif ($buffer == self::OP_JMP && $char != 'a') {
-            $buffer = $char;
-            $this->level += 1;
-            $this->stack[$this->level] = [];
-        } elseif ($buffer == self::OP_RET && $char != 'a') {
-            $buffer = $char;
-            $this->_loop();
-            $this->level -= 1;
-        } elseif ($instruction == self::OP_OUT) {
-            $buffer = '';
-            if ($this->level > 0)
-                $this->_push($instruction);
-            else
-                print(chr($this->cells[$this->cellptr]));
-        } else
-            $buffer .= $char;
-      }
-    }
-
-  }
-
-  if (count($argv) == 2) {
-    try {
-      $interpreter = new Interpreter();
-      $interpreter->evaluate(file_get_contents($argv[1]));
-    }
-    catch (Exception $e) {
-      print $e;
-    }
-  } else {
-    printf("\n    USAGE: php %s /path/to/file.koko\r\n", $argv[0]);
-  }
+try {
+    (new Interpreter())->evaluate($source);
+} catch (InvalidArgumentException | OutOfBoundsException $error) {
+    fwrite(STDERR, $error->getMessage() . "\n");
+    exit(1);
+}

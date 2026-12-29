@@ -1,11 +1,11 @@
-#ifndef INPUT_HPP
-#define INPUT_HPP
+#pragma once
 
 #include "instr.hpp"
 
-#include <iostream>
+#include <expected>
+#include <iosfwd>
+#include <string>
+#include <vector>
 
-// Exits the program if something goes wrong
-InstrList readAndCheckInstructions(std::istream &in);
-
-#endif // INPUT_HPP
+std::expected<std::vector<Instr>, std::string>
+readAndCheckInstructions(std::istream &input);

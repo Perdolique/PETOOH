@@ -1,29 +1,28 @@
-### DESCRIPTION
+# PETOOH in Go
 
-PETOOH interpreter written in [Go](https://golang.org/).
+Use [Go 1.27.5](https://go.dev/dl/). The module uses only the standard library.
 
-### USAGE
+Run these commands from the `Go` directory.
 
-Import package 
-
-```
-go get github.com/Ky6uk/PETOOH/Go/petooh
-```
-
-and use Process() method
-
-```Go
-package main
-
-import (
-	"github.com/Ky6uk/PETOOH/Go/petooh"
-)
-...
-err := petooh.Process(r, w)
+```sh
+go run ./example ../test.koko
+go test ./...
 ```
 
-or run example/run.go with path to source file as parameter
+The example prints `PETOOH` without a trailing newline.
 
+The CLI reports errors on stderr and exits with code 1.
+
+## Library
+
+Import `github.com/Ky6uk/PETOOH/Go/petooh` to use the interpreter.
+
+```go
+func Process(r io.Reader, w io.Writer) error
 ```
-go run example/run.go filepath
-```
+
+`Process` reads and checks the whole program before it runs.
+
+Each `Kukarek` writes one raw byte. Cell values wrap between 0 and 255.
+
+The tape grows to the right. Moving left of the first cell returns an error.

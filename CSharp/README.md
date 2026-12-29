@@ -1,15 +1,23 @@
-### DESCRIPTION
+# C# interpreter for PETOOH
 
-C# implementation of PETOOH compiller written in [C#](https://ru.wikipedia.org/wiki/C_Sharp).
+Use the [.NET 11 SDK](https://dotnet.microsoft.com/download/dotnet/11.0).
 
-### HOW TO COMPILE
+Run these commands from the `CSharp` directory.
 
+```sh
+dotnet run -- ../test.koko
+dotnet test --project tests
 ```
-    ~$ csc.exe /out:Petooh.exe Petooh.cs
-```
 
-### USAGE
+The example prints `PETOOH` without a trailing newline and exits immediately.
 
-```
-    ~$ Petooh.exe [PETOOH code file]
+The pointer starts at the first of 32,768 byte cells.
+
+The interpreter reports errors on stderr and exits with code 1.
+
+## Release build
+
+```sh
+dotnet build -c Release
+dotnet bin/Release/net11.0/Petooh.dll ../test.koko
 ```

@@ -1,22 +1,12 @@
-
-// General
-
 name := "Petooh"
-
 version := "0.1"
+scalaVersion := "3.10.1"
 
-scalaVersion := "2.10.3"
+scalacOptions ++= Seq("-deprecation", "-feature", "-Wunused:all", "-Werror", "-release:27")
 
-scalacOptions += "-deprecation"
+libraryDependencies += "org.scalameta" %% "munit" % "1.3.7" % Test
 
+assembly / mainClass := Some("ru.zuynew.petooh.Petooh")
+assembly / assemblyOutputPath := baseDirectory.value / "target" / "petooh.jar"
 
-// Code Formatting
-
-scalariformSettings
-
-
-// Testing
-
-libraryDependencies += "com.novocode" % "junit-interface" % "0.8" % "test->default"
-
-
+Test / testLoader := (Test / testLoader).dependsOn(assembly).value

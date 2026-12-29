@@ -1,0 +1,11 @@
+{
+    "private": true,
+    "type": "module",
+    "scripts": {
+        "test": "node prepare-test.js && abap_transpile && node .test/output/index.mjs --filter ZPETOOH"
+    },
+    "devDependencies": {
+        "@abaplint/runtime": "2.15.6",
+        "@abaplint/transpiler-cli": "2.15.6"
+    }
+}

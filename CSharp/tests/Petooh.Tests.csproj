@@ -1,0 +1,13 @@
+<Project Sdk="MSTest.Sdk/4.5.3">
+  <PropertyGroup>
+    <TargetFramework>net11.0</TargetFramework>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Nullable>enable</Nullable>
+    <TestingExtensionsProfile>None</TestingExtensionsProfile>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="../Petooh.csproj" />
+    <None Include="../../test.koko" Link="test.koko" CopyToOutputDirectory="PreserveNewest" />
+  </ItemGroup>
+</Project>

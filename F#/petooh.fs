@@ -1,106 +1,114 @@
-﻿// PETOOH interpreter on F#
+﻿// PETOOH interpreter in F#
 // Author: Kirill Smirenko, St. Petersburg State University
 
 module Petooh
 
+open System
+open System.Collections.Generic
 open System.IO
 
-let memory_size = 65536
-let val_inc = 1
-let val_dec = 2
-let ptr_inc = 3
-let ptr_dec = 4
-let loop_beg = 5
-let loop_end = 6
-let write = 7
+[<Struct>]
+type Instruction =
+    | Increment
+    | Decrement
+    | MoveRight
+    | MoveLeft
+    | Output
+    | JumpIfZero of afterLoop: int
+    | JumpIfNonzero of loopBody: int
 
-let translate (str : string) =
-  let subs (str : string) i =
-      if str.Length > i then str.Substring i else ""
-  let rec tr str =
-    match str with
-    | "" -> []
-    | str when str.StartsWith "Ko" ->
-      val_inc   :: (tr (subs str 2))
-    | str when str.StartsWith "kO" ->
-      val_dec   :: (tr (subs str 2))
-    | str when str.StartsWith "Kudah" ->
-      ptr_inc   :: (tr (subs str 5))
-    | str when str.StartsWith "kudah" ->
-      ptr_dec   :: (tr (subs str 5))
-    | str when str.StartsWith "Kud" ->
-      loop_beg  :: (tr (subs str 3))
-    | str when str.StartsWith "kud" ->
-      loop_end  :: (tr (subs str 3))
-    | str when str.StartsWith "Kukarek" ->
-      write     :: (tr (subs str 7))
-    | _ -> tr (subs str 1)
-  tr str |> List.toArray
+let translate (source: string) =
+    let program = ResizeArray<Instruction>()
+    let openings = Stack<int>()
+    let mutable offset = 0
 
-let execute (print : string -> unit) (comms : int []) =
-  let memory = Array.create memory_size 0uy
-  let len = comms.Length
-  let ptr = ref 0
-  let rec findRightBracket i l =
-    if i >= len then
-      i
-    else
-      match comms.[i] with
-      | x when x = loop_end ->
-        if l = 0 then i else findRightBracket (i + 1) (l - 1)
-      | x when x = loop_beg ->
-        findRightBracket (i + 1) (l + 1)
-      | _ -> findRightBracket (i + 1) l
-  let rec exec i br =
-    match i < len with
-    | true ->
-      match comms.[i] with
-      | c when c = val_inc ->
-        memory.[!ptr] <- memory.[!ptr] + 1uy
-        exec (i + 1) br
-      | c when c = val_dec ->
-        memory.[!ptr] <- memory.[!ptr] - 1uy
-        exec (i + 1) br
-      | c when c = ptr_inc ->
-        ptr := (!ptr + 1) % memory_size
-        exec (i + 1) br
-      | c when c = ptr_dec ->
-        ptr := (!ptr + memory_size - 1) % memory_size
-        exec (i + 1) br
-      | c when c = loop_beg ->
-        match br with
-        | (l, r) :: t when l = i ->
-          match compare (memory.[!ptr]) 0uy with
-          | 0 -> exec (r + 1) t
-          | _ -> exec (i + 1) br
-        | _ ->
-          let r = findRightBracket (i + 1) 0
-          match compare (memory.[!ptr]) 0uy with
-          | 0 -> exec (r + 1) br
-          | _ -> exec (i + 1) ((i, r) :: br)
-      | c when c = loop_end ->
-        match br with
-        | (l, _) :: t -> exec l br
-        | _ -> ()
-      | c when c = write ->
-        print ((char memory.[!ptr]).ToString())
-        exec (i + 1) br
-      | _ ->
-        exec (i + 1) br
-    | false -> ()
-  exec 0 []
+    let tryConsume (command: string) =
+        if source.AsSpan(offset).StartsWith(command.AsSpan(), StringComparison.Ordinal) then
+            offset <- offset + command.Length
+            true
+        else
+            false
 
-let interpret (print : string -> unit) (filename : string) =
-  try
-    use streamIn = new StreamReader(filename)
-    streamIn.ReadToEnd () |> translate |> (execute print)
-  with
-  | ex -> printfn "%A" ex.Message
+    while offset < source.Length do
+        if tryConsume "Ko" then
+            program.Add Increment
+        elif tryConsume "kO" then
+            program.Add Decrement
+        elif tryConsume "Kudah" then
+            program.Add MoveRight
+        elif tryConsume "kudah" then
+            program.Add MoveLeft
+        elif tryConsume "Kukarek" then
+            program.Add Output
+        elif tryConsume "Kud" then
+            openings.Push program.Count
+            program.Add(JumpIfZero 0)
+        elif tryConsume "kud" then
+            match openings.TryPop() with
+            | true, start ->
+                program[start] <- JumpIfZero(program.Count + 1)
+                program.Add(JumpIfNonzero(start + 1))
+            | false, _ -> raise (InvalidDataException($"Unexpected kud at instruction {program.Count + 1}."))
+        else
+            offset <- offset + 1
+
+    if openings.Count > 0 then
+        raise (InvalidDataException($"Unmatched Kud at instruction {openings.Peek() + 1}."))
+
+    program.ToArray()
+
+let execute (print: string -> unit) (commands: Instruction array) =
+    let memory = Array.zeroCreate<byte> 65_536
+    let mutable pointer = 0
+    let mutable pc = 0
+
+    while pc < commands.Length do
+        let command = commands[pc]
+        pc <- pc + 1
+
+        match command with
+        | Increment -> memory[pointer] <- memory[pointer] + 1uy
+        | Decrement -> memory[pointer] <- memory[pointer] - 1uy
+        | MoveRight -> pointer <- (pointer + 1) % memory.Length
+        | MoveLeft -> pointer <- (pointer + memory.Length - 1) % memory.Length
+        | Output -> print (string (char memory[pointer]))
+        | JumpIfZero afterLoop ->
+            if memory[pointer] = 0uy then
+                pc <- afterLoop
+        | JumpIfNonzero loopBody ->
+            if memory[pointer] <> 0uy then
+                pc <- loopBody
+
+exception private OutputError of IOException
+
+let interpret print filename =
+    let program = File.ReadAllText(filename) |> translate
+
+    try
+        execute print program
+    with :? IOException as error ->
+        raise (OutputError error)
 
 [<EntryPoint>]
-let main argv = 
-  if argv.Length = 1 then
-    interpret (printf "%s") (argv.[0])
-  else
-    printfn "Usage: $ petooh.exe <PETOOH file name>"
-  0
+let main args =
+    match args with
+    | [| path |] when not (String.IsNullOrEmpty path) ->
+        try
+            interpret stdout.Write path
+            0
+        with
+        | :? InvalidDataException as error ->
+            eprintfn "%s" error.Message
+            1
+        | OutputError _ ->
+            eprintfn "Cannot write the program output."
+            1
+        | :? IOException
+        | :? UnauthorizedAccessException
+        | :? ArgumentException
+        | :? NotSupportedException ->
+            eprintfn "Cannot read the program file. Check the path and permissions."
+            1
+    | _ ->
+        eprintfn "Usage: dotnet Petooh.dll <file.koko>"
+        1

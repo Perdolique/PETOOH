@@ -1,0 +1,360 @@
+name: Implementation tests
+
+on: pull_request
+
+permissions:
+  contents: read
+
+concurrency:
+  group: implementation-tests-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+jobs:
+  changes:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      projects: ${{ steps.select.outputs.projects }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - id: select
+        shell: python
+        env:
+          BASE: ${{ github.event.pull_request.base.sha }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+        run: |
+          import json
+          import os
+          import subprocess
+
+          projects = {
+              "ABAP", "Clojure", "CSharp", "CSharpWithDebug", "F#", "Go", "Haskell",
+              "Java", "JavaScript", "LLVM-compiler", "Perl", "PHP", "Python", "Ruby",
+              "Rust", "Scala", "win-compiler",
+          }
+          revision = os.environ["BASE"] + "..." + os.environ["HEAD_SHA"]
+          diff = subprocess.check_output(["git", "diff", "--name-only", "--no-renames", "-z", revision])
+          selected = set()
+          for entry in diff.split(b"\0"):
+              path = os.fsdecode(entry)
+              if path in {".github/workflows/tests.yml", ".gitattributes"}:
+                  selected.update(projects)
+              elif path == "test.koko":
+                  selected.update(projects - {"ABAP"})
+              elif not path.lower().endswith(".md"):
+                  project = path.partition("/")[0]
+                  if project in projects:
+                      selected.add(project)
+                  if path == "JavaScript/.node-version":
+                      selected.add("ABAP")
+
+          with open(os.environ["GITHUB_OUTPUT"], "a") as out:
+              print("projects=" + json.dumps(sorted(selected)), file=out)
+
+  abap:
+    name: 'ABAP'
+    needs: changes
+    if: contains(fromJSON(needs.changes.outputs.projects), 'ABAP')
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    defaults:
+      run:
+        working-directory: 'ABAP'
+    steps:
+      - &checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - &setup-node
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version-file: JavaScript/.node-version
+          package-manager-cache: false
+      - run: |
+          npm ci --ignore-scripts
+          npm test
+
+  clojure:
+    name: 'Clojure'
+    needs: changes
+    if: contains(fromJSON(needs.changes.outputs.projects), 'Clojure')
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    defaults:
+      run:
+        working-directory: 'Clojure'
+    steps:
+      - *checkout
+      - &setup-java
+        uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
+        with:
+          distribution: temurin
+          java-version: '27'
+      - uses: DeLaGuardo/setup-clojure@904f30e4c15ed93873427f018aac3de830a2f04a # 13.8.0
+        with:
+          cli: '1.12.8.1691'
+      - run: clojure -M:test
+
+  csharp:
+    name: 'CSharp'
+    needs: changes
+    if: contains(fromJSON(needs.changes.outputs.projects), 'CSharp')
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    defaults:
+      run:
+        working-directory: 'CSharp'
+    steps:
+      - *checkout
+      - uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
+        with:
+          global-json-file: CSharp/global.json
+      - &dotnet-test
+        run: dotnet test --project tests -c Release
+
+  csharp-with-debug:
+    name: 'CSharpWithDebug'
+    needs: changes
+    if: contains(fromJSON(needs.changes.outputs.projects), 'CSharpWithDebug')
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    defaults:
+      run:
+        working-directory: 'CSharpWithDebug'
+    steps:
+      - *checkout
+      - uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
+        with:
+          global-json-file: CSharpWithDebug/global.json
+      - *dotnet-test
+
+  fsharp:
+    name: 'F#'
+    needs: changes
+    if: contains(fromJSON(needs.changes.outputs.projects), 'F#')
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    defaults:
+      run:
+        working-directory: 'F#'
+    steps:
+      - *checkout
+      - uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
+        with:
+          global-json-file: F#/global.json
+      - *dotnet-test
+
+  go:
+    name: 'Go'
+    needs: changes
+    if: contains(fromJSON(needs.changes.outputs.projects), 'Go')
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    defaults:
+      run:
+        working-directory: 'Go'
+    steps:
+      - *checkout
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: Go/go.mod
+          cache: false
+      - run: go test ./...
+
+  haskell:
+    name: 'Haskell'
+    env:
+      GHC_VERSION: '9.14.2'
+    needs: changes
+    if: contains(fromJSON(needs.changes.outputs.projects), 'Haskell')
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    defaults:
+      run:
+        working-directory: 'Haskell'
+    steps:
+      - *checkout
+      - name: Cache GHC
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: /usr/local/.ghcup/ghc/${{ env.GHC_VERSION }}
+          key: ghc-ubuntu-24.04-${{ runner.arch }}-${{ env.GHC_VERSION }}
+      - uses: haskell-actions/setup@9f3ac506801e8cf9661c4418b85eac599d33e426 # v2.13.1
+        with:
+          ghc-version: ${{ env.GHC_VERSION }}
+          cabal-version: '3.18.2.0'
+          cabal-update: false
+      - run: cabal test --offline --test-show-details=direct
+
+  java:
+    name: 'Java'
+    needs: changes
+    if: contains(fromJSON(needs.changes.outputs.projects), 'Java')
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    defaults:
+      run:
+        working-directory: 'Java'
+    steps:
+      - *checkout
+      - *setup-java
+      - run: ./gradlew build
+
+  javascript:
+    name: 'JavaScript'
+    needs: changes
+    if: contains(fromJSON(needs.changes.outputs.projects), 'JavaScript')
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    defaults:
+      run:
+        working-directory: 'JavaScript'
+    steps:
+      - *checkout
+      - *setup-node
+      - run: node --test
+
+  llvm-compiler:
+    name: 'LLVM-compiler'
+    needs: changes
+    if: contains(fromJSON(needs.changes.outputs.projects), 'LLVM-compiler')
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    defaults:
+      run:
+        working-directory: 'LLVM-compiler'
+    steps:
+      - *checkout
+      - name: Build and test pthc
+        shell: bash
+        run: |
+          curl -fsSL --retry 2 https://apt.llvm.org/llvm-snapshot.gpg.key -o "$RUNNER_TEMP/llvm.asc"
+          fingerprint=$(gpg --show-keys --with-colons "$RUNNER_TEMP/llvm.asc" | awk -F: '$1=="fpr"{print $10; exit}')
+          test "$fingerprint" = 6084F3CF814B57C1CF12EFD515CF4D18AF4F7421
+          sudo install -m 644 "$RUNNER_TEMP/llvm.asc" /etc/apt/keyrings/llvm.asc
+          echo 'deb [signed-by=/etc/apt/keyrings/llvm.asc] https://apt.llvm.org/noble/ llvm-toolchain-noble-23 main' | sudo tee /etc/apt/sources.list.d/llvm23.list
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends clang-23 llvm-23-dev llvm-23-runtime
+          python3 -m venv "$RUNNER_TEMP/cmake"
+          source "$RUNNER_TEMP/cmake/bin/activate"
+          pip install --only-binary=:all: cmake==4.5.2
+          export PATH="/usr/lib/llvm-23/bin:$PATH"
+          cmake -S . -B build -DCMAKE_CXX_COMPILER=clang++ -DCMAKE_BUILD_TYPE=Release -DLLVM_DIR="$(llvm-config --cmakedir)"
+          cmake --build build --parallel
+          ctest --test-dir build --output-on-failure --no-tests=error
+
+  perl:
+    name: 'Perl'
+    needs: changes
+    if: contains(fromJSON(needs.changes.outputs.projects), 'Perl')
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    defaults:
+      run:
+        working-directory: 'Perl'
+    steps:
+      - *checkout
+      - run: docker run --rm -v "$GITHUB_WORKSPACE:/repo:ro" -w /tmp perl:5.44 prove -v /repo/Perl/t
+
+  php:
+    name: 'PHP'
+    needs: changes
+    if: contains(fromJSON(needs.changes.outputs.projects), 'PHP')
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    defaults:
+      run:
+        working-directory: 'PHP'
+    steps:
+      - *checkout
+      - run: docker run --rm -v "$GITHUB_WORKSPACE:/repo:ro" -w /repo/PHP "php:$(cat .php-version)-cli" php tests/cli.php
+
+  python:
+    name: 'Python'
+    needs: changes
+    if: contains(fromJSON(needs.changes.outputs.projects), 'Python')
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    defaults:
+      run:
+        working-directory: 'Python'
+    steps:
+      - *checkout
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version-file: Python/.python-version
+      - &python-test
+        run: python -W error -m unittest
+
+  ruby:
+    name: 'Ruby'
+    needs: changes
+    if: contains(fromJSON(needs.changes.outputs.projects), 'Ruby')
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    defaults:
+      run:
+        working-directory: 'Ruby'
+    steps:
+      - *checkout
+      - run: docker run --rm -v "$GITHUB_WORKSPACE:/repo:ro" -w /repo/Ruby "ruby:$(cat .ruby-version)-slim" ruby test_petooh.rb
+
+  rust:
+    name: 'Rust'
+    needs: changes
+    if: contains(fromJSON(needs.changes.outputs.projects), 'Rust')
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    defaults:
+      run:
+        working-directory: 'Rust'
+    steps:
+      - *checkout
+      - run: |
+          rustup toolchain install stable --profile minimal
+          cargo +stable test --locked
+
+  scala:
+    name: 'Scala'
+    needs: changes
+    if: contains(fromJSON(needs.changes.outputs.projects), 'Scala')
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    defaults:
+      run:
+        working-directory: 'Scala'
+    steps:
+      - *checkout
+      - *setup-java
+      - uses: sbt/setup-sbt@9491e4c02f17d1c7117b88ca1d882a6eb61c1895 # v1.6.1
+      - run: sbt testFull
+
+  win-compiler:
+    name: 'win-compiler'
+    needs: changes
+    if: contains(fromJSON(needs.changes.outputs.projects), 'win-compiler')
+    runs-on: windows-latest
+    timeout-minutes: 20
+    defaults:
+      run:
+        working-directory: 'win-compiler'
+    steps:
+      - *checkout
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version-file: win-compiler/.python-version
+      - name: Install FASM 1.73.35
+        shell: pwsh
+        run: |
+          $archive = Join-Path $env:RUNNER_TEMP 'fasm.zip'
+          $directory = Join-Path $env:RUNNER_TEMP 'fasm'
+          python -c "import urllib.request; urllib.request.urlretrieve('https://flatassembler.net/fasmw17335.zip', r'$archive')"
+          if ((Get-FileHash $archive).Hash -ne '8EF871B369638F63D2DF475A64E9F574DA06B601DB5A3FCB8C12654B7BCF5E81') {
+            throw 'FASM archive checksum mismatch'
+          }
+          Expand-Archive $archive $directory
+          Add-Content $env:GITHUB_PATH $directory
+      - *python-test

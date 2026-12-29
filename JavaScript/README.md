@@ -1,25 +1,33 @@
-### DESCRIPTION
+# PETOOH in JavaScript
 
-PETOOH interpreter written on JavaScript
+Use Node.js 26.15.1 in the `JavaScript` directory. No packages are required.
 
-### FEATURES
-* AMD / CommonJS
-* Error-first
-* Length-independent input
+## Run and test
 
-### USAGE
+```sh
+node cli.js ../test.koko
+node --test
+```
 
-#### NodeJS Example
+The example prints `PETOOH`. Errors go to stderr with exit code 1.
+
+## Use as an ES module
+
+Import the interpreter in Node.js or a browser module.
 
 ```js
-var Petooh = require('./petooh');
-var fs = require('fs');
+import Petooh from './petooh.js';
 
-var petooh = new Petooh;
-
-fs.readFile(process.argv[2], { encoding: 'utf8' }, function (error, data) {
-    petooh.listen(error, data);
-    
-    process.stdout.write(petooh.told() + '\n');
-});
+const petooh = new Petooh({ cleanBrain: true });
+petooh.listen(null, 'Ko'.repeat(65));
+petooh.listen(null, 'Kukarek');
+console.log(petooh.told()); // A
 ```
+
+`listen(error, chunk)` accepts parts of a program or rethrows the input error.
+
+Commands can span chunks. Call `told()` to run the buffered code.
+
+By default, memory and output persist until you call `cleanBrain()`.
+
+Set `cleanBrain: true` to reset after each `told()` call, even on errors.

@@ -1,248 +1,89 @@
 package ru.zuynew.petooh
 
-import java.io.FileNotFoundException
+import java.io.IOException
+import java.nio.file.{Files, InvalidPathException, Path}
+import scala.collection.mutable
 
-import scala.util.matching.Regex
-import scala.util.parsing.combinator.RegexParsers
+final class PetoohSyntaxErrorException(message: String) extends IllegalArgumentException(message)
 
-case class State(memory: List[Int], pos: Int, level: Int, stack: List[List[Expression]]) {
-  def pushExpr(expr: Expression): State = {
-    this.copy(
-      stack = stack.patch(
-        level-1,
-        Seq(
-          stack(level-1) ++ List(expr)
-        ),
-        1
-      )
-    )
-  }
-}
+object PetoohInterpreter:
+  private enum Command(val text: String):
+    case Right extends Command("Kudah")
+    case Left extends Command("kudah")
+    case Increment extends Command("Ko")
+    case Decrement extends Command("kO")
+    case Output extends Command("Kukarek")
+    case Open extends Command("Kud")
+    case Close extends Command("kud")
 
-case class PetoohSyntaxErrorException() extends Exception
+  private val longestFirst = Command.values.sortBy(command => -command.text.length)
 
-trait Expression
+  private def parse(script: String): (Array[Command], Map[Int, Int]) =
+    val commands = mutable.ArrayBuffer.empty[Command]
+    val openings = mutable.Stack.empty[Int]
+    val jumps = mutable.Map.empty[Int, Int]
+    var offset = 0
 
-case class IncrementPointerExpression() extends Expression
-case class DecrementPointerExpression() extends Expression
-case class IncrementMemoryAtPointerExpression() extends Expression
-case class DecrementMemoryAtPointerExpression() extends Expression
-case class OutputMemoryAtPointerExpression() extends Expression
-case class JumpExpression() extends Expression
-case class ReturnExpression() extends Expression
-
-class PetoohParser extends RegexParsers {
-
-  override protected val whiteSpace: Regex = "\\s+|-".r
-
-  def parse(source:String) = parseAll(petooh, source)
-
-  def petooh: Parser[List[Expression]] = rep(instruction)
-
-  def instruction: Parser[Expression] = token
-
-  def token: Parser[Expression] = outputMemoryAtPointer ||| incrementPointer ||| decrementPointer ||| jmp ||| ret ||| incrementMemoryAtPointer ||| decrementMemoryAtPointer
-
-  def incrementPointer: Parser[Expression] = "Kudah" ^^ {
-    case ops => IncrementPointerExpression()
-  }
-
-  def decrementPointer: Parser[Expression] = "kudah" ^^ {
-    case ops => DecrementPointerExpression()
-  }
-
-  def incrementMemoryAtPointer: Parser[Expression] = "Ko" ^^ {
-    case ops => IncrementMemoryAtPointerExpression()
-  }
-
-  def decrementMemoryAtPointer: Parser[Expression] = "kO" ^^ {
-    case ops => DecrementMemoryAtPointerExpression()
-  }
-
-  def outputMemoryAtPointer: Parser[Expression] = "Kukarek" ^^ {
-    case ops => OutputMemoryAtPointerExpression()
-  }
-
-  def jmp: Parser[Expression] = "Kud" ^^ {
-    case ops => JumpExpression()
-  }
-
-  def ret: Parser[Expression] = "kud" ^^ {
-    case ops => ReturnExpression()
-  }
-}
-
-object PetoohInterpreter {
-
-  def execute(script: String): Unit = {
-
-    val parser = new PetoohParser
-
-    val res  = parser.parse(script)
-
-    if (res.successful)
-    {
-      iterate(res.get, State(List(0), 0, 0, List()))
-    }
-    else
-    {
-      throw new PetoohSyntaxErrorException
-    }
-
-  }
-
-  private def iterate(exprs: List[Expression], state: State): State ={
-    exprs match {
-      case exp :: tail =>
-        val state0 = exp match {
-          case IncrementPointerExpression() => incrementPointer(state)
-          case DecrementPointerExpression() => decrementPointer(state)
-          case IncrementMemoryAtPointerExpression() => incrementMemoryAtPointer(state)
-          case DecrementMemoryAtPointerExpression() => decrementMemoryAtPointer(state)
-          case OutputMemoryAtPointerExpression() => outputMemoryAtPointer(state)
-          case JumpExpression() => jump(state)
-          case ReturnExpression() => ret(state)
-        }
-        iterate(tail, state0)
-      case Nil =>
-        state
-    }
-  }
-
-  private def incrementPointer (state: State): State = {
-    if (state.level > 0)
-    {
-      state.pushExpr(IncrementPointerExpression())
-    }
-    else
-    {
-      val memory =
-        if (state.memory.length <= state.pos+1)
-        {
-          state.memory ++ List(0)
-        }
-        else
-        {
-          state.memory
-        }
-      state.copy(memory, state.pos+1)
-    }
-  }
-
-  private def decrementPointer (state: State): State = {
-    if (state.level > 0)
-    {
-      state.pushExpr(DecrementPointerExpression())
-    }
-    else
-    {
-      if (state.pos-1 < 0) {
-        throw new IndexOutOfBoundsException
-      }
-      state.copy(state.memory, state.pos-1)
-    }
-  }
-
-  private def incrementMemoryAtPointer (state: State): State = {
-    if (state.level > 0)
-    {
-      state.pushExpr(IncrementMemoryAtPointerExpression())
-    }
-    else
-    {
-      state.copy(
-        state.memory.patch(
-          state.pos,
-          Seq(state.memory(state.pos) + 1),
-          1
-        )
-      )
-    }
-  }
-
-  private def decrementMemoryAtPointer (state: State): State = {
-    if (state.level > 0)
-    {
-      state.pushExpr(DecrementMemoryAtPointerExpression())
-    }
-    else
-    {
-      state.copy(
-        state.memory.patch(
-          state.pos,
-          Seq(state.memory(state.pos) - 1),
-          1
-        )
-      )
-    }
-  }
-
-  private def outputMemoryAtPointer (state: State): State = {
-    if (state.level > 0)
-    {
-      state.pushExpr(OutputMemoryAtPointerExpression())
-    }
-    else
-    {
-      print(state.memory(state.pos).toChar)
-      state
-    }
-  }
-
-  private def jump (state: State): State = {
-    state.copy(
-      level = state.level+1,
-      stack = state.stack ++ List(List())
-    )
-  }
-
-  private def ret (state: State): State = {
-
-    def cycle (exprs: List[Expression], state: State): State = {
-      if (state.memory(state.pos) > 0)
-      {
-        val state0 = iterate(exprs, state)
-        cycle(exprs, state0)
-      }
+    while offset < script.length do
+      if script(offset).isWhitespace || script(offset) == '-' then offset += 1
       else
-      {
-        state
-      }
-    }
-    val state0 = cycle(
-      state.stack(state.level-1),
-      state.copy(
-        level = 0,
-        stack = List()
-      )
-    )
-    state0.copy(
-      level = state.level-1,
-      stack = state.stack.patch(state.level-1, Nil, 1)
-    )
-  }
-}
+        val index = commands.size
+        val command = longestFirst.find(c => script.startsWith(c.text, offset)).getOrElse {
+          throw PetoohSyntaxErrorException(s"Invalid command at instruction ${index + 1}")
+        }
+        if command == Command.Open then openings.push(index)
+        else if command == Command.Close then
+          if openings.isEmpty then
+            throw PetoohSyntaxErrorException(s"Unexpected kud at instruction ${index + 1}")
+          val start = openings.pop()
+          jumps(start) = index
+          jumps(index) = start
 
-object Petooh extends App {
-  if (args.length < 1)
-  {
-    println("USAGE: Petooh /path/to/file.koko")
-    sys.exit(1)
-  }
+        commands += command
+        offset += command.text.length
 
-  try
-  {
-    PetoohInterpreter.execute(scala.io.Source.fromFile(args(0)).mkString)
-  }
-  catch
-  {
-    case e: FileNotFoundException =>
-      println("File not found")
-      sys.exit(1)
-    case e: PetoohSyntaxErrorException =>
-      println("Petooh syntax error")
-      sys.exit(1)
-    case e: Exception => throw e
-  }
+    if openings.nonEmpty then
+      throw PetoohSyntaxErrorException(s"Unmatched Kud at instruction ${openings.top + 1}")
+    (commands.toArray, jumps.toMap)
 
-}
+  def execute(script: String): Unit =
+    val (commands, jumps) = parse(script)
+    val cells = mutable.ArrayBuffer(0)
+    var pointer = 0
+    var pc = 0
+    while pc < commands.length do
+      commands(pc) match
+        case Command.Right =>
+          pointer += 1
+          if pointer == cells.size then cells += 0
+        case Command.Left =>
+          if pointer == 0 then throw IndexOutOfBoundsException("Cannot move left of the first cell")
+          pointer -= 1
+        case Command.Increment => cells(pointer) = (cells(pointer) + 1) & 0xff
+        case Command.Decrement => cells(pointer) = (cells(pointer) - 1) & 0xff
+        case Command.Output    => Console.out.write(cells(pointer))
+        case Command.Open      => if cells(pointer) == 0 then pc = jumps(pc)
+        case Command.Close     => if cells(pointer) != 0 then pc = jumps(pc)
+      pc += 1
+
+object Petooh:
+  def main(args: Array[String]): Unit =
+    val status = run(args)
+    Console.out.flush()
+    if status != 0 then sys.exit(status)
+
+  private[petooh] def run(args: Array[String]): Int =
+    if args.length != 1 || args.head.isEmpty then
+      Console.err.println("Usage: java -jar target/petooh.jar <file.koko>")
+      return 1
+
+    try
+      PetoohInterpreter.execute(Files.readString(Path.of(args.head)))
+      0
+    catch
+      case _: IOException | _: InvalidPathException =>
+        Console.err.println(s"Cannot read file: ${args.head}")
+        1
+      case error: (PetoohSyntaxErrorException | IndexOutOfBoundsException) =>
+        Console.err.println(error.getMessage)
+        1

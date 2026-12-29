@@ -1,0 +1,53 @@
+use v5.44;
+
+use File::Temp qw(tempdir);
+use FindBin qw($Bin);
+use IPC::Open3;
+use Symbol qw(gensym);
+use Test2::V1;
+
+my $dir = tempdir(CLEANUP => 1);
+
+sub run (@args) {
+    my $err = gensym;
+    my $pid = open3(undef, my $out, $err, $^X, "$Bin/../petooh.pl", @args);
+    local $/;
+    my $stdout = <$out>;
+    my $stderr = <$err>;
+    waitpid $pid, 0;
+    return [$? >> 8, $stdout, $stderr];
+}
+
+sub program ($source) {
+    my $path = "$dir/test program.koko";
+    open my $fh, '>:raw', $path or die $!;
+    print {$fh} $source;
+    close $fh or die $!;
+    return run($path);
+}
+
+T2->is(run("$Bin/../../test.koko"), [0, "PETOOH\n", ''], 'repository example');
+T2->is(program(''), [0, "\n", ''], 'empty input');
+T2->is(program("Ko Kud-ah \nKukarek"), [0, "\0\n", ''], 'new cells start at zero');
+T2->is(program('kO Kukarek Ko Kukarek'), [0, "\xff\0\n", ''], 'byte boundaries');
+T2->is(program(('Ko' x 321) . 'Kukarek'), [0, "A\n", ''], 'increment wraps');
+
+my $letter = 'Ko' x 65;
+T2->is(program("Ko Kud Kudah $letter Kukarek kudah kO kud"),
+       [0, "A\n", ''], 'loop ends at the last character');
+T2->is(program("Kudkud Kud Ko Kud Ko kud Kukarek kud $letter Kukarek"),
+       [0, "A\n", ''], 'skip empty and nested loops on zero');
+
+my $inner = 'Ko' x 16;
+T2->is(program("KoKo Kud Kudah KoKo Kud Kudah $inner kudah kO kud kudah kO kud Kudah Kudah Ko Kukarek"),
+       [0, "A\n", ''], 'repeat the inner loop on each outer iteration');
+
+T2->like(run(), [1, '', qr/Usage/], 'missing argument');
+T2->like(run("$Bin/../../test.koko", 'extra'), [1, '', qr/Usage/], 'extra argument');
+T2->like(run("$dir/missing.koko"), [1, '', qr/missing\.koko/], 'missing file');
+T2->like(program('Kukarek KudKo'), [1, '', qr/Unmatched Kud/], 'unclosed loop before output');
+T2->like(program('kud'), [1, '', qr/Unexpected kud/], 'unexpected loop end');
+T2->like(program('KoKuka'), [1, '', qr/Invalid command/], 'incomplete command');
+T2->like(program('kudah'), [1, '', qr/first cell/], 'move left of the first cell');
+
+T2->done_testing;
