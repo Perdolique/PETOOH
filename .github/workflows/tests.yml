@@ -20,21 +20,21 @@ jobs:
         with:
           persist-credentials: false
           fetch-depth: 0
+      - name: Check the henhouse guides
+        id: guides
+        run: python3 .github/check_docs.py
       - id: select
         shell: python
         env:
           BASE: ${{ github.event.pull_request.base.sha }}
           HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+          PROJECTS: ${{ steps.guides.outputs.projects }}
         run: |
           import json
           import os
           import subprocess
 
-          projects = {
-              "ABAP", "Clojure", "CSharp", "CSharpWithDebug", "F#", "Go", "Haskell",
-              "Java", "JavaScript", "LLVM-compiler", "Perl", "PHP", "Python", "Ruby",
-              "Rust", "Scala", "win-compiler",
-          }
+          projects = set(json.loads(os.environ["PROJECTS"]))
           revision = os.environ["BASE"] + "..." + os.environ["HEAD_SHA"]
           diff = subprocess.check_output(["git", "diff", "--name-only", "--no-renames", "-z", revision])
           selected = set()
