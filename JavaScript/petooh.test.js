@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { spawn, spawnSync } from 'node:child_process';
 import { once } from 'node:events';
-import { mkdtempDisposableSync, writeFileSync } from 'node:fs';
+import { mkdtempDisposableSync, readFileSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
@@ -81,11 +81,30 @@ function cli(...args) {
     });
 }
 
-test('CLI runs the repository example', () => {
-    const result = cli('../test.koko');
+function checkExample(path, expected) {
+    const result = cli(path);
+    assert.ifError(result.error);
     assert.equal(result.status, 0, result.stderr);
-    assert.equal(result.stdout, 'PETOOH\n');
+    assert.equal(result.stdout, expected + '\n');
     assert.equal(result.stderr, '');
+}
+
+for (const [path, expected] of [
+    ['../test.koko', 'PETOOH'],
+    ['../examples/hello-world.koko', 'Hello, World!'],
+    ['../examples/numbers.koko', '0123456789'],
+    ['../examples/alphabet.koko', 'ABCDEFGHIJKLMNOPQRSTUVWXYZ'],
+    ['../examples/multiplication.koko', '6'],
+    ['../examples/nested-loops.koko', '(o)(o)(o)\n(o)(o)(o)\n'],
+]) {
+    test(`CLI runs ${path}`, () => checkExample(path, expected));
+}
+
+test('CLI draws the rooster at the top of the README', () => {
+    const readme = readFileSync(new URL('../README.md', import.meta.url), 'utf8').replaceAll('\r\n', '\n');
+    const portrait = readme.match(/^# [^\n]+\n+```text\n(.*?)\n```$/ms);
+    assert.ok(portrait, 'Missing rooster in README.md');
+    checkExample('../examples/rooster.koko', portrait[1]);
 });
 
 test('CLI reports a closed output pipe', async () => {

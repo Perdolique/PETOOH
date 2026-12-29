@@ -1,6 +1,6 @@
 # PETOOH in Go
 
-Use [Go 1.27.5](https://go.dev/dl/). The module uses only the standard library.
+Use the [Go](https://go.dev/dl/) version in [go.mod](go.mod). The module uses only the standard library.
 
 Run these commands from the `Go` directory.
 

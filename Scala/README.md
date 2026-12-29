@@ -1,6 +1,6 @@
 # PETOOH in Scala
 
-Use JDK 27 and sbt 2.1.4. The build downloads Scala 3.10.1.
+Use the JDK from the [shared Java setup](../.github/workflows/tests.yml) and the sbt version in [project/build.properties](project/build.properties). The build downloads the Scala version set in [build.sbt](build.sbt).
 
 From the `Scala` directory, build and test the JAR, then run the example.
 

@@ -1,6 +1,6 @@
 # PETOOH in Clojure
 
-Use JDK 27 and the [Clojure CLI](https://clojure.org/guides/install_clojure).
+Use the JDK and [Clojure CLI](https://clojure.org/guides/install_clojure) versions from the [Clojure job](../.github/workflows/tests.yml). The CLI reads the Clojure version from [deps.edn](deps.edn).
 
 Run both commands from the `Clojure` directory.
 

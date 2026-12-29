@@ -1,6 +1,6 @@
 # PETOOH in JavaScript
 
-Use Node.js 26.15.1 in the `JavaScript` directory. No packages are required.
+Use the Node.js version in [.node-version](.node-version). Run the commands below from the `JavaScript` directory. No packages are required.
 
 ## Run and test
 

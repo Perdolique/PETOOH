@@ -1,6 +1,6 @@
 # PETOOH in Python
 
-Use Python 3.15.3. No external packages are required.
+Use the Python version in [.python-version](.python-version). No external packages are required.
 
 Run these commands from the `Python` directory.
 
