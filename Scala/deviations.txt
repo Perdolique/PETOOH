@@ -1,0 +1,8 @@
+source/bom syntax -
+syntax/vertical-tab ok 01
+syntax/form-feed ok 01
+errors/right ok 00
+io/echo syntax -
+io/bytes syntax -
+io/eof syntax -
+io/repeated-eof syntax -
