@@ -1,65 +1,47 @@
-﻿using System.Text;
+﻿namespace petooh;
 
-namespace petooh;
-
-public class DebugRunner : IRunner
+public class DebugRunner(string? inputPath, TextWriter display, Action waitForKey) : IRunner
 {
-    public void Run(Interpreter interpreter)
+    public void Run(Interpreter interpreter, Stream output)
     {
-        var output = new StringBuilder();
+        using var input = inputPath is null
+            ? Stream.Null
+            : new FileStream(inputPath, FileMode.Open, FileAccess.Read, FileShare.Read, bufferSize: 1);
+
         while (true)
         {
             var pc = interpreter.ProgramPointer;
+            var pointer = interpreter.MemoryPointer;
             var finished = pc == interpreter.Lexemes.Count;
-            var command = finished ? "nop" : interpreter.Lexemes[pc];
 
-            Console.Clear();
-            PrintStructured(interpreter.Lexemes, pc);
-            Console.WriteLine($"\noutput: {output}");
-            Console.WriteLine($"pc = {pc} |{command}|");
-            Console.WriteLine($"mem ptr = {interpreter.MemoryPointer}");
-            Console.Write("memory:");
-            for (var i = 0; i < interpreter.Memory.Count; i++)
-            {
-                var cell = interpreter.Memory[i];
-                Console.Write(i == interpreter.MemoryPointer ? $" |{cell}|" : $" {cell}");
-            }
-
-            Console.WriteLine(finished
-                ? "\nProgram finished. Press any key to exit..."
-                : "\nPress any key to step...");
-            Console.ReadKey(intercept: true);
+            ShowWindow($"pc = {pc}", interpreter.Lexemes, pc);
+            ShowWindow($"cell {pointer}, memory", interpreter.Memory, pointer);
+            display.WriteLine(finished
+                ? "Program finished. Press any key to exit..."
+                : "Press any key to step...");
+            waitForKey();
             if (finished)
                 return;
 
-            interpreter.Next(value => output.Append(value));
+            interpreter.Next(input, output);
+            if (interpreter.Lexemes[pc] == Language.OP_OUT)
+                display.WriteLine($"Wrote {interpreter.Memory[pointer]:X2}.");
         }
     }
 
-    private static void PrintStructured(IReadOnlyList<string> lexemes, int pc)
+    private void ShowWindow<T>(string label, IReadOnlyList<T> items, int current)
     {
-        var depth = 0;
-        var separator = "";
-        for (var i = 0; i < lexemes.Count; i++)
+        if (current == items.Count)
         {
-            var command = lexemes[i];
-            var text = i == pc ? $"|{command}|" : command;
-            if (command is Language.OP_JMP or Language.OP_RET)
-            {
-                depth += command == Language.OP_JMP ? 1 : -1;
-                Console.WriteLine($"\n{text}");
-                if (command == Language.OP_RET)
-                    Console.WriteLine();
-
-                Console.Write(new string(' ', depth * 2));
-                separator = "";
-            }
-            else
-            {
-                Console.Write(separator + text);
-                separator = " ";
-            }
+            display.WriteLine($"{label} |end|");
+            return;
         }
-        Console.WriteLine();
+
+        var first = Math.Max(0, current - 3);
+        var last = Math.Min(items.Count - 1, current + 3);
+        display.Write($"{label} [{first}..{last}]:");
+        for (var i = first; i <= last; i++)
+            display.Write(i == current ? $" |{items[i]}|" : $" {items[i]}");
+        display.WriteLine();
     }
 }

@@ -12,7 +12,7 @@ public sealed class CommandLineTests
         return (code, Encoding.UTF8.GetString(bytes), error);
     }
 
-    private static async Task<(int ExitCode, byte[] Output, string Error)> RunBytes(byte[] input, params string[] args)
+    private static Process StartCli(params string[] args)
     {
         var start = new ProcessStartInfo("dotnet")
         {
@@ -25,12 +25,19 @@ public sealed class CommandLineTests
         foreach (var arg in args)
             start.ArgumentList.Add(arg);
 
-        using var process = Process.Start(start)!;
+        return Process.Start(start)!;
+    }
+
+    private static async Task<(int ExitCode, byte[] Output, string Error)> RunBytes(byte[]? input, params string[] args)
+    {
+        using var process = StartCli(args);
         using var output = new MemoryStream();
         var copy = process.StandardOutput.BaseStream.CopyToAsync(output);
         var error = process.StandardError.ReadToEndAsync();
         async Task SendInput()
         {
+            if (input is null)
+                return;
             await process.StandardInput.BaseStream.WriteAsync(input);
             process.StandardInput.Close();
         }
@@ -53,41 +60,25 @@ public sealed class CommandLineTests
     {
         const string result = @"((?:ok|syntax|runtime) (?:-|(?:[0-9A-F]{2})+))";
         var suite = Path.Combine(AppContext.BaseDirectory, "suite");
-        var deviations = Path.Combine(AppContext.BaseDirectory, "deviations.txt");
-        var known = new Dictionary<string, string>();
-        if (File.Exists(deviations))
-        {
-            foreach (var line in File.ReadLines(deviations))
-            {
-                var row = Regex.Match(line, @"^([\w-]+(?:/[\w-]+)*) " + result + "$");
-                Assert.IsTrue(row.Success, line);
-                Assert.IsTrue(known.TryAdd(row.Groups[1].Value, row.Groups[2].Value), line);
-            }
-        }
-
         var seen = new HashSet<string>();
         var unexpected = new List<string>();
-        int conforms = 0, differences = 0;
         foreach (var line in File.ReadLines(Path.Combine(suite, "cases.txt")))
         {
             var row = Regex.Match(line, @"^([\w-]+(?:/[\w-]+)*) (-|[\w-]+(?:/[\w-]+)*\.in) " + result + "$");
             Assert.IsTrue(row.Success, line);
             var name = row.Groups[1].Value;
             var input = row.Groups[2].Value;
-            var standard = row.Groups[3].Value;
+            var expected = row.Groups[3].Value;
             Assert.IsTrue(seen.Add(name), $"Duplicate case: {name}");
-            known.Remove(name, out var deviation);
-            Assert.AreNotEqual(standard, deviation, $"Remove stale deviation: {name}");
-            var expected = deviation ?? standard;
 
             byte[] data = input == "-" ? [] : await File.ReadAllBytesAsync(Path.Combine(suite, input));
             var (code, output, error) = await RunBytes(data, Path.Combine(suite, name + ".koko"));
-            var status = (code, error.TrimEnd()) switch
+            var status = (code, error.TrimEnd('\r', '\n')) switch
             {
                 (0, "") => "ok",
-                (1, var message) when message.StartsWith("Cannot move left of the first cell at instruction ") => "runtime",
-                (1, "Incomplete command at the end of the program.") => "syntax",
-                (1, var message) when Regex.IsMatch(message, @"^(Invalid command ending at character|Unmatched [Kk]ud at instruction) \d+\.$") => "syntax",
+                (1, var message) when Regex.IsMatch(message, @"^Cannot move (left of the first|right of the last) cell at instruction \d+\.$") => "runtime",
+                (1, "Invalid UTF-8 in the program file.") => "syntax",
+                (1, var message) when Regex.IsMatch(message, @"^(Invalid command at character|Unmatched [Kk]ud at instruction) \d+\.$") => "syntax",
                 _ => throw new AssertFailedException($"{name}: CLI failed ({code}): {error}")
             };
             var actual = status + " " + (output.Length == 0 ? "-" : Convert.ToHexString(output));
@@ -95,16 +86,11 @@ public sealed class CommandLineTests
             Console.WriteLine(detail);
             if (actual != expected)
                 unexpected.Add(detail);
-            else if (deviation is null)
-                conforms++;
-            else
-                differences++;
         }
 
         Assert.IsNotEmpty(seen, "Empty PETOOH test suite");
-        Assert.IsEmpty(known, $"Unknown deviations: {string.Join(", ", known.Keys)}");
         if (Environment.GetEnvironmentVariable("PETOOH_REPORT") is { } report)
-            await File.WriteAllTextAsync(report, $"{conforms} {differences} 0 {unexpected.Count}\n");
+            await File.WriteAllTextAsync(report, $"{seen.Count - unexpected.Count} {seen.Count}\n");
         Assert.IsEmpty(unexpected, string.Join(Environment.NewLine, unexpected));
     }
 
@@ -118,7 +104,7 @@ public sealed class CommandLineTests
     [TestMethod]
     [DataRow("Kud", "Unmatched Kud")]
     [DataRow("Ko kud", "Unmatched kud")]
-    [DataRow("Kudak", "Incomplete command")]
+    [DataRow("Kudak", "Invalid command")]
     [DataRow("kudah", "first cell")]
     public async Task InvalidProgramFailsWithoutAStackTrace(string code, string message)
     {
@@ -141,12 +127,97 @@ public sealed class CommandLineTests
         AssertError(await Run(), "Usage");
         AssertError(await Run("missing.koko"), "file");
         AssertError(await Run("test.koko", "--unknown"), "Usage");
+        AssertError(await Run("test.koko", "--input", "chicks.bin"), "Usage");
+        AssertError(await Run("test.koko", "-d", "--input"), "Usage");
     }
 
     [TestMethod]
     public async Task DebuggerRequiresAnInteractiveTerminal()
     {
         AssertError(await Run("test.koko", "-d"), "terminal");
+    }
+
+    [TestMethod]
+    public async Task ConsecutiveRunsShareInputAndOutputFilePositions()
+    {
+        const string echo = "dotnet petooh.dll suite/io/echo.koko";
+        var file = Path.GetRandomFileName();
+        var path = Path.Combine(AppContext.BaseDirectory, file);
+        var windows = OperatingSystem.IsWindows();
+        var start = new ProcessStartInfo(windows ? "cmd.exe" : "/bin/sh")
+        {
+            WorkingDirectory = AppContext.BaseDirectory
+        };
+        if (windows)
+            start.ArgumentList.Add("/d");
+        start.ArgumentList.Add(windows ? "/c" : "-c");
+        start.ArgumentList.Add($"({echo} && {echo}) < suite/io/ka.in > {file}");
+
+        using var child = Process.Start(start)!;
+        try
+        {
+            await child.WaitForExitAsync().WaitAsync(TimeSpan.FromSeconds(10));
+            Assert.AreEqual(0, child.ExitCode);
+            CollectionAssert.AreEqual(new byte[] { 0x4B, 0x41 }, await File.ReadAllBytesAsync(path));
+        }
+        finally
+        {
+            if (!child.HasExited)
+                child.Kill(entireProcessTree: true);
+            File.Delete(path);
+        }
+    }
+
+    [TestMethod]
+    public async Task BrokenPipeStopsBeforeTheNextRead()
+    {
+        using var child = StartCli("suite/io/repeat.koko");
+        try
+        {
+            child.StandardOutput.Close();
+            child.StandardInput.BaseStream.WriteByte(0x4B);
+            child.StandardInput.BaseStream.Flush();
+            await child.WaitForExitAsync().WaitAsync(TimeSpan.FromSeconds(10));
+            Assert.AreEqual(1, child.ExitCode);
+            Assert.AreEqual("Cannot read the program input or write the output." + Environment.NewLine,
+                await child.StandardError.ReadToEndAsync());
+        }
+        finally
+        {
+            if (!child.HasExited)
+                child.Kill();
+        }
+    }
+
+    [TestMethod]
+    public async Task SyntaxErrorDoesNotWaitForInput()
+    {
+        var (code, output, error) = await RunBytes(null, "suite/syntax/before-input.koko");
+        Assert.AreEqual(1, code);
+        Assert.IsEmpty(output);
+        Assert.Contains("Unmatched Kud", error);
+    }
+
+    [TestMethod]
+    public async Task DebuggerChecksTheProgramBeforeOpeningTheInputFile()
+    {
+        AssertError(await Run("suite/syntax/before-input.koko", "-d", "--input", "missing.bin"), "Unmatched Kud");
+        AssertError(await Run("suite/io/echo.koko", "-d", "--input", "missing.bin"), "program input");
+    }
+
+    [TestMethod]
+    public async Task RejectsUtf16EvenWithAByteOrderMark()
+    {
+        var path = Path.GetTempFileName();
+        try
+        {
+            await File.WriteAllTextAsync(path, "Kukarek", Encoding.Unicode);
+            AssertError(await Run(path), "Invalid UTF-8");
+        }
+        finally
+        {
+            File.Delete(path);
+        }
     }
 
     private static void AssertError((int ExitCode, string Output, string Error) result, string message)

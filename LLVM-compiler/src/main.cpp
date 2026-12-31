@@ -23,17 +23,10 @@ int main(int argc, char **argv) {
   cl::opt<std::string> outputPath("o", cl::desc("Output bitcode file"),
                                   cl::value_desc("filename"), cl::Required,
                                   cl::cat(options));
-  cl::opt<unsigned> byteCount(
-      "b", cl::desc("Memory size in bytes (default: 32768)"),
-      cl::value_desc("bytes"), cl::init(32768), cl::cat(options));
   cl::HideUnrelatedOptions(options);
   cl::ParseCommandLineOptions(argc, argv, "PETOOH compiler to LLVM bitcode\n");
 
-  if (byteCount == 0) {
-    llvm::errs() << "Memory size must be positive\n";
-    return 1;
-  }
-  std::ifstream input(inputPath);
+  std::ifstream input(inputPath, std::ios::binary);
   if (!input) {
     llvm::errs() << "Failed to open input file: " << inputPath << '\n';
     return 1;
@@ -47,7 +40,7 @@ int main(int argc, char **argv) {
   llvm::LLVMContext context;
   llvm::Module module("main", context);
   module.setTargetTriple(llvm::Triple(llvm::sys::getDefaultTargetTriple()));
-  emitProgram(module, *instructions, byteCount);
+  emitProgram(module, *instructions);
   if (llvm::verifyModule(module, &llvm::errs()))
     return 1;
 

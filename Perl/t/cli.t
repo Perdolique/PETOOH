@@ -6,27 +6,25 @@ use IPC::Open3;
 use Symbol qw(gensym);
 use Test2::V1;
 
+require "$Bin/../petooh.pl";
+
 my $dir = tempdir(CLEANUP => 1);
 
-sub invoke ($input, @args) {
+sub invoke ($input, $output, @args) {
     my $err = gensym;
-    my ($file, $in);
-    if (defined $input) {
-        die "Invalid input file: $input" unless -f $input;
-        open $file, '<:raw', $input or die "$input: $!";
-        $in = '<&' . fileno($file);
-    }
-    my $pid = open3($in, my $out, $err, $^X, "$Bin/../petooh.pl", @args);
+    my $in = defined $input ? '<&' . fileno($input) : undef;
+    my $out = defined $output ? '>&' . fileno($output) : undef;
+    my $pid = open3($in, $out, $err, $^X, "$Bin/../petooh.pl", @args);
     local $SIG{ALRM} = sub {
         kill 'KILL', $pid;
         waitpid $pid, 0;
         die "Interpreter timed out: @args";
     };
     alarm 15;
-    binmode $out, ':raw';
+    binmode $out, ':raw' unless defined $output;
     close $in or die $! unless defined $input;
     local $/;
-    my $stdout = <$out>;
+    my $stdout = defined $output ? '' : <$out>;
     my $stderr = <$err>;
     waitpid $pid, 0;
     alarm 0;
@@ -35,32 +33,33 @@ sub invoke ($input, @args) {
 }
 
 sub run (@args) {
-    return invoke(undef, @args);
+    return invoke(undef, undef, @args);
 }
 
-sub program ($source) {
+sub program ($source, $input = undef, $output = undef) {
     my $path = "$dir/test program.koko";
     open my $fh, '>:raw', $path or die $!;
     print {$fh} $source;
     close $fh or die $!;
-    return run($path);
+    return invoke($input, $output, $path);
 }
 
-T2->is(run("$Bin/../../test.koko"), [0, "PETOOH\n", ''], 'repository example');
-T2->is(program(''), [0, "\n", ''], 'empty input');
-T2->is(program("Ko Kud-ah \nKukarek"), [0, "\0\n", ''], 'new cells start at zero');
-T2->is(program('kO Kukarek Ko Kukarek'), [0, "\xff\0\n", ''], 'byte boundaries');
-T2->is(program(('Ko' x 321) . 'Kukarek'), [0, "A\n", ''], 'increment wraps');
+T2->is(run("$Bin/../../test.koko"), [0, 'PETOOH', ''], 'repository example');
+T2->is(program(('Ko' x 321) . 'Kukarek'), [0, 'A', ''], 'increment wraps');
 
 my $letter = 'Ko' x 65;
 T2->is(program("Ko Kud Kudah $letter Kukarek kudah kO kud"),
-       [0, "A\n", ''], 'loop ends at the last character');
+       [0, 'A', ''], 'loop ends at the last character');
 T2->is(program("Kudkud Kud Ko Kud Ko kud Kukarek kud $letter Kukarek"),
-       [0, "A\n", ''], 'skip empty and nested loops on zero');
+       [0, 'A', ''], 'skip empty and nested loops on zero');
 
 my $inner = 'Ko' x 16;
 T2->is(program("KoKo Kud Kudah KoKo Kud Kudah $inner kudah kO kud kudah kO kud Kudah Kudah Ko Kukarek"),
-       [0, "A\n", ''], 'repeat the inner loop on each outer iteration');
+       [0, 'A', ''], 'repeat the inner loop on each outer iteration');
+
+my $step = interpreter(parse('Ko Kudkud'));
+T2->is([map { scalar $step->() } 1 .. 5], [qw(Ko Kud kud kud kud)],
+       'an empty loop keeps testing the non-zero cell');
 
 T2->like(run(), [1, '', qr/Usage/], 'missing argument');
 T2->like(run("$Bin/../../test.koko", 'extra'), [1, '', qr/Usage/], 'extra argument');
@@ -78,55 +77,52 @@ sub read_rows ($path) {
 }
 
 my $suite = "$Bin/../../tests";
-my $deviations = "$Bin/../deviations.txt";
-my $result = qr/(?:ok|syntax|runtime) (?:-|(?:[0-9A-F]{2})+)/;
-my %known;
-if (-e $deviations) {
-    for my $line (read_rows($deviations)) {
-        my ($name, $value) = $line =~ m{\A([\w-]+(?:/[\w-]+)*) ($result)\z}
-            or die "Invalid deviation: $line";
-        die "Duplicate deviation: $name" if exists $known{$name};
-        $known{$name} = $value;
-    }
-}
+open my $data, '<:raw', "$suite/io/k.in" or die $!;
+open my $write_only, '>:raw', "$dir/write-only" or die $!;
+open my $read_only, '<:raw', "$suite/source/empty.koko" or die $!;
+T2->is(program('kukarek Kukarek Kud', $data), [1, '', "Unmatched Kud at instruction 3\n"],
+       'reject the whole program before execution');
+T2->is(getc($data), 'K', 'syntax errors leave input unread');
+seek $data, 0, 0 or die $!;
+T2->is(program('Kukarek kukarek Kukarek', $write_only), [1, "\0", "Cannot read input\n"],
+       'keep the output before a failed read');
+T2->is(program('Kukarek kukarek', $data, $read_only), [1, '', "Cannot write output\n"],
+       'a failed write stops the program');
+T2->is(getc($data), 'K', 'a failed write leaves input unread');
 
+my $result = qr/(?:ok|syntax|runtime) (?:-|(?:[0-9A-F]{2})+)/;
 my %seen;
-my ($conforms, $differences, $unexpected) = (0, 0, 0);
+my $passed = 0;
 for my $line (read_rows("$suite/cases.txt")) {
-    my ($name, $data, $standard) = $line =~ m{\A([\w-]+(?:/[\w-]+)*) (-|[\w-]+(?:/[\w-]+)*\.in) ($result)\z}
+    my ($name, $data, $expected) = $line =~ m{\A([\w-]+(?:/[\w-]+)*) (-|[\w-]+(?:/[\w-]+)*\.in) ($result)\z}
         or die "Invalid case: $line";
     die "Duplicate case: $name" if $seen{$name}++;
-    my $deviation = delete $known{$name};
-    die "Remove stale deviation: $name" if defined $deviation && $deviation eq $standard;
-    my $expected = $deviation // $standard;
-    my $input = $data eq '-' ? undef : "$suite/$data";
-    my ($exit, $out, $err) = invoke($input, "$suite/$name.koko")->@*;
+    my $input;
+    if ($data ne '-') {
+        die "Invalid input file: $data" unless -f "$suite/$data";
+        open $input, '<:raw', "$suite/$data" or die "$data: $!";
+    }
+    my ($exit, $out, $err) = invoke($input, undef, "$suite/$name.koko")->@*;
     my $status;
     if ($exit == 0 && $err eq '') {
         $status = 'ok';
     } elsif ($exit == 1 && $err =~ /\A(?:Unexpected kud|Unmatched Kud|Invalid command) at instruction \d+\n\z/) {
         $status = 'syntax';
-    } elsif ($exit == 1 && $err eq "Cannot move left of the first cell\n") {
+    } elsif ($exit == 1 && $err =~ /\ACannot move (?:left of the first|right of the last) cell\n\z/) {
         $status = 'runtime';
     } else {
         die "$name: CLI failed ($exit): $err";
     }
     my $actual = "$status " . (length $out ? uc unpack('H*', $out) : '-');
     T2->is($actual, $expected, "$name: expected $expected, got $actual");
-    if ($actual ne $expected) {
-        ++$unexpected;
-    } elsif (defined $deviation) {
-        ++$differences;
-    } else {
-        ++$conforms;
-    }
+    ++$passed if $actual eq $expected;
 }
 
-die "Empty PETOOH test suite" unless %seen;
-die "Unknown deviations: " . join(', ', keys %known) if %known;
-if (my $report = $ENV{PETOOH_REPORT}) {
-    open my $fh, '>', $report or die "$report: $!";
-    print {$fh} "$conforms $differences 0 $unexpected\n";
+my $total = scalar keys %seen;
+die "Empty PETOOH test suite" unless $total;
+if (defined(my $report = $ENV{PETOOH_REPORT})) {
+    open my $fh, '>:raw', $report or die "$report: $!";
+    print {$fh} "$passed $total\n" or die "$report: $!";
     close $fh or die "$report: $!";
 }
 

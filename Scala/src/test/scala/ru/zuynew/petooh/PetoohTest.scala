@@ -1,7 +1,6 @@
 package ru.zuynew.petooh
 
-import java.io.ByteArrayOutputStream
-import java.nio.charset.MalformedInputException
+import java.io.{ByteArrayInputStream, ByteArrayOutputStream, IOException, InputStream, OutputStream}
 import java.nio.charset.StandardCharsets.UTF_8
 import java.nio.file.{Files, Path}
 import java.time.Duration
@@ -69,40 +68,21 @@ class PetoohTest extends munit.FunSuite:
 
   test("the JAR runs the shared programs") {
     val suite = Path.of("../tests")
-    val deviations = Path.of("deviations.txt")
     val result = """((?:ok|syntax|runtime) (?:-|(?:[0-9A-F]{2})+))"""
-    val deviation = ("""([\w-]+(?:/[\w-]+)*) """ + result).r
     val program = ("""([\w-]+(?:/[\w-]+)*) (-|[\w-]+(?:/[\w-]+)*\.in) """ + result).r
-    val known = mutable.Map.empty[String, String]
-    if Files.exists(deviations) then
-      Files.readAllLines(deviations).asScala.foreach {
-        case deviation(name, value) =>
-          assert(known.put(name, value).isEmpty, s"Duplicate deviation: $name")
-        case line => fail(s"Invalid deviation: $line")
-      }
-
     val seen = mutable.Set.empty[String]
     val unexpected = mutable.ArrayBuffer.empty[String]
-    var conforms = 0
-    var differences = 0
     Files.readAllLines(suite.resolve("cases.txt")).asScala.foreach {
-      case program(name, input, standard) =>
+      case program(name, input, expected) =>
         assert(seen.add(name), s"Duplicate case: $name")
-        val expected = known.remove(name) match
-          case Some(value) =>
-            assertNotEquals(value, standard, s"Remove stale deviation: $name")
-            value
-          case None => standard
-
         val source = suite.resolve(name + ".koko")
         val data = Option.when(input != "-")(suite.resolve(input))
         val (exit, bytes, error) = runJar(Seq(source.toString), data)
-        val status = (exit, error.trim) match
-          case (0, "")                                         => "ok"
-          case (1, "Cannot move left of the first cell")       => "runtime"
-          case (1, msg) if msg == s"Cannot read file: $source" =>
-            intercept[MalformedInputException](Files.readString(source))
-            "syntax"
+        val status = (exit, error.stripSuffix(System.lineSeparator())) match
+          case (0, "") if error.isEmpty                  => "ok"
+          case (1, "Cannot move left of the first cell") => "runtime"
+          case (1, "Cannot move right of the last cell") => "runtime"
+          case (1, "Invalid UTF-8")                      => "syntax"
           case (1, msg)
               if msg.matches(
                 "(Invalid command|Unexpected kud|Unmatched Kud) at instruction [0-9]+"
@@ -115,15 +95,12 @@ class PetoohTest extends munit.FunSuite:
         val detail = s"$name: expected $expected, got $actual"
         println(detail)
         if actual != expected then unexpected += detail
-        else if actual == standard then conforms += 1
-        else differences += 1
       case line => fail(s"Invalid case: $line")
     }
 
     assert(seen.nonEmpty, "Empty PETOOH test suite")
-    assert(known.isEmpty, s"Unknown deviations: ${known.keys.mkString(", ")}")
     sys.env.get("PETOOH_REPORT").foreach { path =>
-      Files.writeString(Path.of(path), s"$conforms $differences 0 ${unexpected.size}\n")
+      Files.writeString(Path.of(path), s"${seen.size - unexpected.size} ${seen.size}\n")
     }
     assert(unexpected.isEmpty, unexpected.mkString("\n"))
   }
@@ -170,6 +147,45 @@ class PetoohTest extends munit.FunSuite:
 
   test("zero skips empty and nested loops") {
     checkBytes("Kudkud Kud Ko Kud Ko kud Kukarek kud Ko Kukarek", 1)
+  }
+
+  test("a non-zero chick stays in the empty loop") {
+    val input = ByteArrayInputStream(Array[Byte](75))
+    val machine = PetoohInterpreter.Machine("Ko Kudkud kukarek", input)
+    for _ <- 1 to 6 do assert(machine.step())
+    assertEquals(input.available(), 1)
+  }
+
+  test("a broken program neither reads the feed nor crows") {
+    val input = ByteArrayInputStream(Array[Byte](75))
+    val output = ByteArrayOutputStream()
+    Console.withOut(output) {
+      intercept[PetoohSyntaxErrorException] {
+        PetoohInterpreter.execute("kukarek Kukarek Kud", input)
+      }
+    }
+    assertEquals(input.available(), 1)
+    assertEquals(output.size(), 0)
+  }
+
+  test("a failed read leaves the first byte in the nest") {
+    val input = new InputStream:
+      override def read(): Int = throw IOException("Broken feeder")
+    val output = ByteArrayOutputStream()
+    Console.withOut(output) {
+      intercept[IOException](PetoohInterpreter.execute("Kukarek kukarek Kukarek", input))
+    }
+    assertEquals(output.toByteArray.toList, List[Byte](0))
+  }
+
+  test("a failed write stops before the next read") {
+    val input = ByteArrayInputStream(Array[Byte](75))
+    val output = new OutputStream:
+      override def write(value: Int): Unit = throw IOException("Broken pipe")
+    Console.withOut(output) {
+      intercept[IOException](PetoohInterpreter.execute("Kukarek kukarek", input))
+    }
+    assertEquals(input.available(), 1)
   }
 
   test("deep loops do not use the call stack") {

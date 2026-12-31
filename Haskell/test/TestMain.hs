@@ -1,20 +1,24 @@
 {-# LANGUAGE OverloadedStrings #-}
 
-module Main (main) where
+module TestMain (main) where
 
+import Control.Exception (IOException, try)
 import Control.Monad (forM, forM_, unless, when)
 import Data.ByteString (ByteString)
 import Data.ByteString qualified as BS
 import Data.Char (isAlphaNum, isAscii, isHexDigit, isLower)
+import Data.Either (isLeft)
 import Data.List (isInfixOf, isPrefixOf, isSuffixOf, nub)
-import Data.Maybe (fromMaybe, isJust)
+import Main (PetoohError, runProgram, start, step)
 import System.Environment (lookupEnv)
 import System.Exit (ExitCode (..), die)
-import System.IO (hClose, hGetContents', readFile')
-import System.IO.Error (catchIOError, isDoesNotExistError)
+import System.IO
+    ( BufferMode (BlockBuffering), IOMode (ReadMode), hClose, hGetContents'
+    , hSetBuffering, hTell, hWaitForInput, readFile', stdout, withBinaryFile
+    )
 import System.Process
-    ( CreateProcess (..), StdStream (CreatePipe), proc, waitForProcess
-    , withCreateProcess
+    ( CreateProcess (..), StdStream (CreatePipe), createPipe, proc, waitForProcess
+    , readCreateProcessWithExitCode, withCreateProcess
     )
 import System.Timeout (timeout)
 import Text.Printf (printf)
@@ -43,15 +47,18 @@ check name args input expected = do
         die (name ++ ": expected " ++ show expected ++ ", got " ++ show result)
     putStrLn ("PASS " ++ name)
 
+checkScript :: IO ()
+checkScript = do
+    let script = (proc "runhaskell" ["Haskell/petooh.hs", "test.koko"]) { cwd = Just ".." }
+    result <- timeout 10000000 (readCreateProcessWithExitCode script "")
+    unless (result == Just (ExitSuccess, "PETOOH", "")) $
+        die ("The rooster could not run from the repository root: " ++ show result)
+
 copies :: Int -> ByteString -> ByteString
 copies n = BS.concat . replicate n
 
-data Outcome = Conforms | Known | Unexpected deriving (Eq)
-
-data Table = Cases | Deviations
-
-readTable :: Table -> FilePath -> IO [(String, FilePath, String)]
-readTable table file = do
+readCases :: FilePath -> IO [(String, FilePath, String)]
+readCases file = do
     rows <- lines <$> readFile' file
     when (null rows) $ die ("Empty table: " ++ file)
     entries <- traverse parseRow rows
@@ -59,10 +66,9 @@ readTable table file = do
     unless (names == nub names) $ die ("Duplicate case in " ++ file)
     pure entries
   where
-    parseRow row = case (table, words row) of
-        (_, fields) | unwords fields /= row -> invalid
-        (Cases, [name, input, status, output]) -> entry name input status output
-        (Deviations, [name, status, output]) -> entry name "-" status output
+    parseRow row = case words row of
+        fields | unwords fields /= row -> invalid
+        [name, input, status, output] -> entry name input status output
         _ -> invalid
       where
         invalid = die ("Invalid row in " ++ file ++ ": " ++ row)
@@ -89,7 +95,7 @@ observe name input = do
                 (ExitSuccess, "") -> pure "ok"
                 (ExitFailure 1, msg)
                     | "Invalid program at line " `isPrefixOf` msg -> pure "syntax"
-                    | msg `elem` ["Data pointer outside the tape.\n", "Expected an input byte.\n"] -> pure "runtime"
+                    | msg == "Data pointer outside the tape.\n" -> pure "runtime"
                 _ -> die (name ++ ": CLI failed " ++ show (code, err))
             let output = if BS.null out then "-" else concatMap (printf "%02X") (BS.unpack out)
             pure (status ++ " " ++ output)
@@ -97,26 +103,49 @@ observe name input = do
 
 conformance :: IO ()
 conformance = do
-    cases <- readTable Cases "../tests/cases.txt"
-    rows <- readTable Deviations "deviations.txt" `catchIOError` \err ->
-        if isDoesNotExistError err then pure [] else ioError err
-    let names = [name | (name, _, _) <- cases]
-        deviations = [(name, value) | (name, _, value) <- rows]
-    forM_ deviations $ \(name, _) ->
-        unless (name `elem` names) $ die ("Unknown deviation: " ++ name)
-    results <- forM cases $ \(name, input, standard) -> do
-        let known = lookup name deviations
-            expected = fromMaybe standard known
-        when (known == Just standard) $ die ("Remove stale deviation: " ++ name)
+    cases <- readCases "../tests/cases.txt"
+    results <- forM cases $ \(name, input, expected) -> do
         actual <- observe name input
         putStrLn (name ++ ": expected " ++ expected ++ ", got " ++ actual)
-        pure $ if expected /= actual then Unexpected
-               else if isJust known then Known else Conforms
-    let count key = show (length (filter (== key) results))
+        pure (expected == actual)
+    let passed = length (filter id results)
     report <- lookupEnv "PETOOH_REPORT"
     forM_ report $ \file ->
-        writeFile file (unwords [count Conforms, count Known, "0", count Unexpected] ++ "\n")
-    when (Unexpected `elem` results) $ die "Unexpected PETOOH results."
+        writeFile file (show passed ++ " " ++ show (length cases) ++ "\n")
+    unless (and results) $ die "Unexpected PETOOH results."
+
+checkEmptyLoop :: IO ()
+checkEmptyLoop = do
+    let walk 0 _ = pure ()
+        walk n machine = do
+            next <- step Nothing stdout machine
+            maybe (die "The chick left a non-zero empty loop.") (walk (n - 1)) next
+    start "Ko Kudkud" >>= walk (6 :: Int)
+
+checkIO :: IO ()
+checkIO = withBinaryFile "test/echo.koko" ReadMode $ \input -> do
+    (reader, writer) <- createPipe
+    syntax <- try @PetoohError (runProgram "kukarek Kukarek Kud" (Just input) writer)
+    hClose writer
+    bytes <- BS.hGetContents reader
+    position <- hTell input
+    unless (isLeft syntax && position == 0 && BS.null bytes) $
+        die "The chick tried to read or write before checking the whole program."
+
+    failedWrite <- try @IOException (runProgram "Kukarek kukarek" (Just input) input)
+    afterWrite <- hTell input
+    unless (isLeft failedWrite && afterWrite == 0) $
+        die "The chick must stop at a failed write."
+
+    hClose input
+    (prefix, output) <- createPipe
+    hSetBuffering output (BlockBuffering Nothing)
+    failedRead <- try @IOException (runProgram "Kukarek kukarek Kukarek" (Just input) output)
+    visible <- hWaitForInput prefix 1000
+    hClose output
+    written <- BS.hGetContents prefix
+    unless (isLeft failedRead && visible && written == "\0") $
+        die "A failed read must leave the first byte in the nest."
 
 main :: IO ()
 main = do
@@ -131,6 +160,7 @@ main = do
     sample <- BS.readFile "../test.koko"
     program "repository example on stdin" sample "PETOOH"
     check "repository example from file" ["../test.koko"] "" (ok "PETOOH")
+    checkScript
     program "empty program" "" ""
     program "separators" " -Ko\tKudah\r\nKukarek-kudah Kukarek" "\0\1"
     program "byte underflow" "kO Kukarek Ko Kukarek" "\255\0"
@@ -144,8 +174,8 @@ main = do
     program "loop changes pointer" "Ko Kud Kudah kud Kukarek" "\0"
     program "deep loops" ("Ko" <> copies 4096 "Kud" <> "kO" <> copies 4096 "kud" <> "Kukarek") "\0"
     check "binary input" echo "\255" (ok "\255")
-    check "missing input" echo "" (failure "Expected an input byte.")
-    invalid "stdin already used" "kukarek" "Pass a program file to use kukarek."
+    check "empty input" echo "" (ok "\0")
+    program "stdin already used" "Ko kukarek Kukarek Ko kukarek Kukarek" "\0\0"
     invalid "left boundary" "kudah" boundsError
     invalid "right boundary" (right <> "Kudah") boundsError
     invalid "incomplete command" "Kukarek\nKu" "Invalid program at line 2, column 1."
@@ -154,4 +184,6 @@ main = do
     invalid "unexpected end" "Kukarek kud" "Invalid program at line 1, column 9."
     check "missing file" ["test/missing.koko"] "" (failure "Cannot read the program file.")
     check "extra arguments" ["a", "b"] "" (failure "Usage: petooh [file.koko]")
+    checkEmptyLoop
+    checkIO
     conformance

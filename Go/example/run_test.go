@@ -33,10 +33,31 @@ func TestRun(t *testing.T) {
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			var out, errOut bytes.Buffer
-			status := run(tt.args, &out, &errOut)
+			status := run(tt.args, bytes.NewReader(nil), &out, &errOut)
 			if status != tt.status || out.String() != tt.stdout || errOut.String() != tt.stderr {
 				t.Fatalf("got (%d, %q, %q), want (%d, %q, %q)", status, out.String(), errOut.String(), tt.status, tt.stdout, tt.stderr)
 			}
 		})
+	}
+}
+
+func TestClosedStandardStreams(t *testing.T) {
+	closed, err := os.CreateTemp(t.TempDir(), "closed")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := closed.Close(); err != nil {
+		t.Fatal(err)
+	}
+
+	for _, tt := range []struct{ file, want string }{
+		{"../../tests/io/echo.koko", "Cannot read input.\n"},
+		{"../../tests/tape/initial.koko", "Cannot write output.\n"},
+	} {
+		var stderr bytes.Buffer
+		status := run([]string{tt.file}, closed, closed, &stderr)
+		if status != 1 || stderr.String() != tt.want {
+			t.Fatalf("%s: got (%d, %q), want (1, %q)", tt.file, status, stderr.String(), tt.want)
+		}
 	}
 }

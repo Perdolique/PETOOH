@@ -1,21 +1,16 @@
-# F# interpreter for PETOOH
+# F# interpreter for PETOOH 🐓
 
-Use the .NET SDK specified in [global.json](global.json).
-
-Run these commands from the `F#` directory.
+Use the .NET SDK in [global.json](global.json). Run these commands from `F#` in a POSIX shell.
 
 ```sh
 dotnet run -- ../test.koko
+dotnet run --no-build -- ../tests/io/echo.koko < ../tests/io/bytes.in > crow.bin
 dotnet test --project tests
 ```
 
-The example prints `PETOOH` without a trailing newline.
+The rooster signs his name `PETOOH` without a final newline. The [echo chick](../tests/io/echo.koko) reads one byte from standard input with `kukarek` and writes it to standard output with `Kukarek`. Here `crow.bin` gets just `FF` in hex. At the end of input, each read gives the chick zero.
 
-The pointer starts at the first of 65,536 byte cells and wraps at both ends.
-
-Text between commands is ignored. For example, `K-o` does nothing.
-
-The interpreter reports errors on stderr and exits with code 1.
+Each run starts at cell 0 on a fresh [tape of 65,536 bytes](../SPEC.md#execution-model). A split call such as `K-o` stops the rooster before it reads or writes anything. A step off either end or a failed read or write stops the run and keeps any bytes already written. Errors go to standard error and the interpreter exits with code 1.
 
 ## Release build
 

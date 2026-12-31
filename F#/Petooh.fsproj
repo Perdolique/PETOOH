@@ -6,5 +6,6 @@
 
   <ItemGroup>
     <Compile Include="petooh.fs" />
+    <InternalsVisibleTo Include="Petooh.Tests" />
   </ItemGroup>
 </Project>

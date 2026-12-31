@@ -9,6 +9,7 @@
 
   <ItemGroup>
     <Compile Remove="tests/**/*.cs" />
+    <InternalsVisibleTo Include="Petooh.Tests" />
   </ItemGroup>
 
 </Project>

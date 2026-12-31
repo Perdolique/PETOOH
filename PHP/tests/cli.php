@@ -2,6 +2,8 @@
 
 declare(strict_types=1);
 
+require_once __DIR__ . '/../petooh.php';
+
 function run(array|string $input, ?string $data = null): array
 {
     $arguments = is_string($input) ? ['php://stdin'] : $input;
@@ -42,7 +44,8 @@ $usage = "Usage: php petooh.php <file.koko>\n";
 $tests = [
     'repository example' => [[$example], 'PETOOH'],
     'empty program' => ['', ''],
-    'separators and new cells' => ["Ko Kud-ah\n Kukarek kudah Kukarek", "\0\x01"],
+    'separators and new cells' => ["Ko-Kudah\n Kukarek kudah Kukarek", "\0\x01"],
+    'source on stdin leaves no input bytes' => ['Ko kukarek Kukarek Ko kukarek Kukarek', "\0\0"],
     'byte boundaries' => ['kO Kukarek Ko Kukarek', "\xff\0"],
     'increment wraps before a loop' => [str_repeat('Ko', 256) . 'Kud Kukarek kO kud Kukarek', "\0"],
     'loop at end of input' => ["Ko Kud Kudah $letter Kukarek kudah kO kud", 'A'],
@@ -52,6 +55,7 @@ $tests = [
     'extra argument' => [[$example, 'extra'], '', $usage],
     'missing file' => [[$missing], '', "Cannot read file: $missing\n"],
     'directory' => [[__DIR__], '', 'Cannot read file: ' . __DIR__ . "\n"],
+    'unreadable source' => [['php://output'], '', "Cannot read file: php://output\n"],
     'unmatched start before output' => ['Kukarek KudKo', '', "Unmatched Kud at instruction 2\n"],
     'unexpected end' => ['kud', '', "Unexpected kud at instruction 1\n"],
     'incomplete command' => ['KoKuka', '', "Invalid command at instruction 2\n"],
@@ -71,70 +75,80 @@ foreach ($tests as $name => $case) {
     }
 }
 
-$suite = __DIR__ . '/../../tests';
-$deviations = __DIR__ . '/../deviations.txt';
-$result = '((?:ok|syntax|runtime) (?:-|(?:[0-9A-F]{2})+))';
-$known = [];
-if (file_exists($deviations)) {
-    $rows = file($deviations, FILE_IGNORE_NEW_LINES);
-    if ($rows === false) {
-        throw new RuntimeException("Cannot read $deviations");
-    }
-    foreach ($rows as $row) {
-        if (!preg_match("~^([\\w-]+(?:/[\\w-]+)*) $result$~", $row, $fields) || isset($known[$fields[1]])) {
-            throw new RuntimeException("Invalid or duplicate deviation: $row");
-        }
-        $known[$fields[1]] = $fields[2];
+$loop = new Interpreter('Ko Kudkud');
+foreach (['Ko', 'Kud', 'kud', 'kud', 'kud'] as $command) {
+    if ($loop->step() !== $command) {
+        throw new RuntimeException('An empty loop must keep testing the non-zero cell');
     }
 }
 
+$suite = __DIR__ . '/../../tests';
+$ioTests = [
+    'syntax before input' => [
+        'kukarek Kukarek Kud', fopen("$suite/io/k.in", 'rb'), fopen('php://memory', 'w+b'),
+        'Unmatched Kud at instruction 3', '',
+    ],
+    'read failure after output' => [
+        'Kukarek kukarek Kukarek', fopen('php://output', 'wb'), fopen('php://memory', 'w+b'),
+        'Cannot read input', "\0",
+    ],
+    'write failure before input' => [
+        'Kukarek kukarek', fopen("$suite/io/k.in", 'rb'), fopen("$suite/source/empty.koko", 'rb'),
+        'Cannot write output', '',
+    ],
+];
+foreach ($ioTests as $name => [$source, $input, $output, $message, $bytes]) {
+    try {
+        (new Interpreter($source, $input, $output))->run();
+        throw new RuntimeException("$name: missing error");
+    } catch (InvalidArgumentException | RuntimeException $error) {
+        if ($error->getMessage() !== $message || ftell($input) !== 0 || stream_get_contents($output, offset: 0) !== $bytes) {
+            throw new RuntimeException("$name: unexpected error or I/O", previous: $error);
+        }
+    } finally {
+        fclose($input);
+        fclose($output);
+    }
+}
+
+$result = '((?:ok|syntax|runtime) (?:-|(?:[0-9A-F]{2})+))';
 $cases = file("$suite/cases.txt", FILE_IGNORE_NEW_LINES);
 if (!$cases) {
     throw new RuntimeException('Missing or empty PETOOH test suite');
 }
 $seen = [];
-$conforms = $differences = $unexpected = 0;
+$passed = 0;
 foreach ($cases as $row) {
     if (!preg_match("~^([\\w-]+(?:/[\\w-]+)*) (-|[\\w-]+(?:/[\\w-]+)*\\.in) $result$~", $row, $fields)) {
         throw new RuntimeException("Invalid case: $row");
     }
-    [, $name, $input, $standard] = $fields;
+    [, $name, $input, $expected] = $fields;
     if (isset($seen[$name])) {
         throw new RuntimeException("Duplicate case: $name");
     }
     $seen[$name] = true;
-    if (($known[$name] ?? null) === $standard) {
-        throw new RuntimeException("Remove stale deviation: $name");
-    }
-    $expected = $known[$name] ?? $standard;
-    unset($known[$name]);
 
     $data = $input === '-' ? null : "$suite/$input";
     [$exit, $stdout, $stderr] = run(["$suite/$name.koko"], $data);
     $status = match (true) {
         $exit === 0 && $stderr === '' => 'ok',
-        $exit === 1 && $stderr === "Cannot move left of the first cell\n" => 'runtime',
+        $exit === 1 && preg_match('/^Cannot move (?:left of the first|right of the last) cell\n\z/', $stderr) => 'runtime',
         $exit === 1 && preg_match('/^(Invalid command|Unexpected kud|Unmatched Kud) at instruction \d+\n\z/', $stderr) => 'syntax',
         default => throw new RuntimeException("$name: CLI failed ($exit): $stderr"),
     };
     $actual = $status . ' ' . ($stdout === '' ? '-' : strtoupper(bin2hex($stdout)));
     echo "$name: expected $expected, got $actual\n";
-    if ($actual !== $expected) {
-        ++$unexpected;
-    } elseif ($actual === $standard) {
-        ++$conforms;
+    if ($actual === $expected) {
+        ++$passed;
     } else {
-        ++$differences;
+        ++$failures;
     }
 }
 
-if ($known) {
-    throw new RuntimeException('Unknown deviations: ' . implode(', ', array_keys($known)));
-}
 $report = getenv('PETOOH_REPORT');
-if ($report !== false && file_put_contents($report, "$conforms $differences 0 $unexpected\n") === false) {
+$counts = "$passed " . count($cases) . "\n";
+if ($report !== false && file_put_contents($report, $counts) !== strlen($counts)) {
     throw new RuntimeException("Cannot write $report");
 }
-$failures += $unexpected;
-printf("%d tests, %d failures\n", count($tests) + count($cases), $failures);
+printf("%d tests, %d failures\n", count($tests) + count($ioTests) + 1 + count($cases), $failures);
 exit($failures === 0 ? 0 : 1);

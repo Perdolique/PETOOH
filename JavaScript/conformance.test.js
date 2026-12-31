@@ -1,21 +1,22 @@
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
-import { existsSync, readFileSync, writeFileSync } from 'node:fs';
+import { readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { after, test } from 'node:test';
 
 const suite = join(import.meta.dirname, '..', 'tests');
-const differences = join(import.meta.dirname, 'deviations.txt');
-const counts = { conforms: 0, known: 0, unexpected: 0 };
+let completed = 0;
+let passed = 0;
 
-function readTable(path, pattern) {
+function readCases(path) {
     const rows = new Map();
+    const pattern = /^([\w-]+(?:\/[\w-]+)*) (-|[\w-]+(?:\/[\w-]+)*\.in) ((?:ok|syntax|runtime) (?:-|(?:[0-9A-F]{2})+))$/;
     for (const line of readFileSync(path, 'utf8').replace(/\n$/, '').split('\n')) {
         const match = pattern.exec(line);
         assert.ok(match, `Invalid row in ${path}: ${line}`);
-        const [, name, ...fields] = match;
+        const [, name, input, expected] = match;
         assert.ok(!rows.has(name), `Duplicate case: ${name}`);
-        rows.set(name, fields);
+        rows.set(name, { input, expected });
     }
     return rows;
 }
@@ -27,13 +28,13 @@ function run(name, input) {
         timeout: 10000,
     });
     assert.ifError(child.error);
-    const error = child.stderr.toString().trim();
+    const error = child.stderr.toString().replace(/\r?\n$/, '');
     let status;
-    if (child.status === 0 && !error) {
+    if (child.status === 0 && child.stderr.length === 0) {
         status = 'ok';
-    } else if (child.status === 1 && /^(Invalid command|Unexpected kud|Unmatched Kud) at instruction \d+$/.test(error)) {
+    } else if (child.status === 1 && /^((Invalid command|Unexpected kud|Unmatched Kud) at instruction \d+|Invalid UTF-8 source)$/.test(error)) {
         status = 'syntax';
-    } else if (child.status === 1 && error === 'Cannot move left of the first cell') {
+    } else if (child.status === 1 && /^Cannot move (left of the first|right of the last) cell$/.test(error)) {
         status = 'runtime';
     } else {
         assert.fail(`${name} CLI failed (${child.signal ?? child.status}): ${error}`);
@@ -41,31 +42,20 @@ function run(name, input) {
     return status + ' ' + (child.stdout.toString('hex').toUpperCase() || '-');
 }
 
-const cases = readTable(join(suite, 'cases.txt'), /^([\w-]+(?:\/[\w-]+)*) (-|[\w-]+(?:\/[\w-]+)*\.in) ((?:ok|syntax|runtime) (?:-|(?:[0-9A-F]{2})+))$/);
-const deviations = existsSync(differences)
-    ? readTable(differences, /^([\w-]+(?:\/[\w-]+)*) ((?:ok|syntax|runtime) (?:-|(?:[0-9A-F]{2})+))$/)
-    : new Map();
+const cases = readCases(join(suite, 'cases.txt'));
 
-for (const name of deviations.keys()) {
-    assert.ok(cases.has(name), `Unknown deviation: ${name}`);
-}
-
-for (const [name, [input, standard]] of cases) {
-    const known = deviations.get(name)?.[0];
-    assert.notEqual(known, standard, `Remove stale deviation: ${name}`);
+for (const [name, { input, expected }] of cases) {
     test(name, t => {
         const actual = run(name, input);
-        const expected = known ?? standard;
-        t.diagnostic(`expected ${expected}, got ${actual}` + (known ? ` (standard ${standard})` : ''));
-        if (actual !== expected) counts.unexpected++;
-        else if (known) counts.known++;
-        else counts.conforms++;
+        completed++;
+        t.diagnostic(`expected ${expected}, got ${actual}`);
         assert.equal(actual, expected);
+        passed++;
     });
 }
 
 after(() => {
-    if (process.env.PETOOH_REPORT && Object.values(counts).reduce((a, b) => a + b) === cases.size) {
-        writeFileSync(process.env.PETOOH_REPORT, `${counts.conforms} ${counts.known} 0 ${counts.unexpected}\n`);
+    if (process.env.PETOOH_REPORT && completed === cases.size) {
+        writeFileSync(process.env.PETOOH_REPORT, `${passed} ${completed}\n`);
     }
 });

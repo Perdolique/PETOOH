@@ -8,11 +8,7 @@ if(NOT DEFINED BITCODE)
     set(BITCODE "${NAME}.bc")
     file(REMOVE "${BITCODE}")
 endif()
-if(DEFINED BYTES)
-    set(options -b "${BYTES}")
-endif()
-
-execute_process(COMMAND "${COMPILER}" "${INPUT}" -o "${BITCODE}" ${options}
+execute_process(COMMAND "${COMPILER}" "${INPUT}" -o "${BITCODE}"
     RESULT_VARIABLE result OUTPUT_VARIABLE out ERROR_VARIABLE err)
 if(DEFINED ERROR)
     string(FIND "${err}" "${ERROR}" match)
@@ -25,11 +21,8 @@ if(NOT result STREQUAL "0" OR NOT err STREQUAL "")
     message(FATAL_ERROR "Compilation failed (${result}): ${err}")
 endif()
 
-if(NOT DEFINED STATUS)
-    set(STATUS 0)
-endif()
 execute_process(COMMAND "${LLI}" "${BITCODE}"
     RESULT_VARIABLE result OUTPUT_VARIABLE out ERROR_VARIABLE err)
-if(NOT result STREQUAL "${STATUS}" OR NOT out STREQUAL "${OUTPUT}" OR NOT err STREQUAL "")
-    message(FATAL_ERROR "Expected '${OUTPUT}' (${STATUS}), got '${out}' (${result}): ${err}")
+if(NOT result STREQUAL "0" OR NOT out STREQUAL "${OUTPUT}" OR NOT err STREQUAL "")
+    message(FATAL_ERROR "Expected '${OUTPUT}' (0), got '${out}' (${result}): ${err}")
 endif()

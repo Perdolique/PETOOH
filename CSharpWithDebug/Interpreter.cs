@@ -2,8 +2,7 @@
 
 public class Interpreter
 {
-    private const int BlockSize = 16;
-    private readonly List<byte> _memory = new(BlockSize);
+    private readonly byte[] _memory = new byte[65_536];
     private int[] _jumps = [];
 
     public IReadOnlyList<byte> Memory => _memory;
@@ -18,8 +17,7 @@ public class Interpreter
         Lexemes = Array.AsReadOnly(lexemes);
         ProgramPointer = 0;
         MemoryPointer = 0;
-        _memory.Clear();
-        _memory.AddRange(new byte[BlockSize]);
+        Array.Clear(_memory);
     }
 
     private static int[] MatchLoops(string[] lexemes)
@@ -47,7 +45,7 @@ public class Interpreter
         return jumps;
     }
 
-    public bool Next(Action<string> output)
+    public bool Next(Stream input, Stream output)
     {
         if (ProgramPointer >= Lexemes.Count)
             return false;
@@ -61,8 +59,10 @@ public class Interpreter
                 _memory[MemoryPointer]--;
                 break;
             case Language.OP_INCPTR:
-                if (++MemoryPointer == _memory.Count)
-                    _memory.AddRange(new byte[BlockSize]);
+                if (MemoryPointer == _memory.Length - 1)
+                    throw new InvalidDataException($"Cannot move right of the last cell at instruction {ProgramPointer + 1}.");
+
+                MemoryPointer++;
                 break;
             case Language.OP_DECPTR:
                 if (MemoryPointer == 0)
@@ -71,7 +71,10 @@ public class Interpreter
                 MemoryPointer--;
                 break;
             case Language.OP_OUT:
-                output(((char)_memory[MemoryPointer]).ToString());
+                output.WriteByte(_memory[MemoryPointer]);
+                break;
+            case Language.OP_IN:
+                _memory[MemoryPointer] = (byte)Math.Max(0, input.ReadByte());
                 break;
             case Language.OP_JMP when _memory[MemoryPointer] == 0:
             case Language.OP_RET when _memory[MemoryPointer] != 0:

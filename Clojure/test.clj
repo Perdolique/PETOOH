@@ -4,45 +4,54 @@
             [clojure.string :as str]
             [clojure.test :refer [deftest is run-tests successful?]]
             [petooh :as petooh])
-  (:import [java.io File]
+  (:import [java.io BufferedOutputStream ByteArrayInputStream ByteArrayOutputStream
+            File IOException InputStream OutputStream PrintStream]
            [java.nio.file Files]
            [java.util HexFormat]))
 
 (defn run-program [source]
-  (with-out-str (petooh/run-program source)))
+  (let [out (ByteArrayOutputStream.)]
+    (petooh/run-program source (InputStream/nullInputStream) out)
+    (mapv #(bit-and % 255) (.toByteArray out))))
 
-(defn run-cli [source]
+(defn run-cli [input & args]
   (let [out (File/createTempFile "petooh" ".out")
         err (File/createTempFile "petooh" ".err")]
     (try
-      (let [child (process/start {:in (process/from-file source)
-                                  :out (process/to-file out)
-                                  :err (process/to-file err)}
-                                 (str (System/getProperty "java.home") "/bin/java")
-                                 "-Dfile.encoding=UTF-8" "-Dstdout.encoding=UTF-8"
-                                 "-cp" (System/getProperty "java.class.path")
-                                 "clojure.main" "clojure_petooh.clj")]
+      (let [options (cond-> {:out (process/to-file out) :err (process/to-file err)}
+                      input (assoc :in (process/from-file input)))
+            child (apply process/start options
+                         (str (System/getProperty "java.home") "/bin/java")
+                         "-cp" (System/getProperty "java.class.path")
+                         "clojure.main" "clojure_petooh.clj" args)]
+        (.close (.getOutputStream child))
         (when-not (.waitFor child 15 java.util.concurrent.TimeUnit/SECONDS)
           (.waitFor (.destroyForcibly child))
           (throw (ex-info "Interpreter timed out" {})))
         {:exit (.exitValue child)
-         :out (Files/readAllBytes (.toPath out))
+         :out (.formatHex (.withUpperCase (HexFormat/of)) (Files/readAllBytes (.toPath out)))
          :err (str/trim-newline (slurp err))})
       (finally
         (io/delete-file out)
         (io/delete-file err)))))
 
 (deftest command-line
-  (let [run #(update (run-cli %) :out (fn [out] (String. out "UTF-8")))
-        invalid (File/createTempFile "petooh" ".koko")]
+  (is (= {:exit 0 :out "5045544F4F48" :err ""} (run-cli "../test.koko")))
+  (let [invalid (File/createTempFile "petooh" ".koko")]
     (try
       (spit invalid "K\no Kukarek")
-      (is (= {:exit 0 :out "PETOOH" :err ""} (run "../test.koko")))
-      (is (= {:exit 1 :out "" :err "Invalid command"} (run invalid)))
-      (finally (io/delete-file invalid)))))
+      (is (= {:exit 1 :out "" :err "Invalid command"} (run-cli invalid)))
+      (finally (io/delete-file invalid))))
+  (is (= {:exit 0 :out "00000001" :err ""} (run-cli "../tests/io/repeated-eof.koko")))
+  (is (= {:exit 1 :out "" :err "Invalid UTF-8"} (run-cli "../tests/syntax/invalid-utf8.koko")))
+  (is (= {:exit 1 :out "" :err "Cannot read the program"} (run-cli nil "missing.koko")))
+  (is (= {:exit 1 :out "" :err "Usage: clojure -M clojure_petooh.clj [file.koko]"}
+         (run-cli nil "hen.koko" "chick.koko"))))
 
-(defn read-table [path pattern]
-  (let [rows (mapv (fn [line]
+(defn read-cases []
+  (let [path "../tests/cases.txt"
+        pattern #"([\w-]+(?:/[\w-]+)*) (-|[\w-]+(?:/[\w-]+)*\.in) ((?:ok|syntax|runtime) (?:-|(?:[0-9A-F]{2})+))"
+        rows (mapv (fn [line]
                      (if-let [row (re-matches pattern line)]
                        (subvec row 1)
                        (throw (ex-info "Invalid row" {:path path :line line}))))
@@ -51,66 +60,81 @@
       (throw (ex-info "Empty table or duplicate case" {:path path})))
     rows))
 
-(defn check-case [known [name input standard]]
-  (let [expected (get known name standard)
-        source (io/file "../tests" (str name ".koko"))]
-    (when (= (get known name) standard)
-      (throw (ex-info "Remove stale deviation" {:name name})))
-    ;; The CLI takes the program itself on stdin and has no separate data input.
-    (when (and (not= input "-") (not (.isFile (io/file "../tests" input))))
-      (throw (ex-info "Missing input file" {:name name :input input})))
-    (let [{:keys [exit out err]} (run-cli source)
-          status (cond
-                   (and (zero? exit) (empty? err)) "ok"
-                   (and (= exit 1) (#{"Missing kud" "Unexpected kud" "Invalid command"} err)) "syntax"
-                   (and (= exit 1) (= err "Cannot move left of the first cell")) "runtime"
-                   :else (throw (ex-info "CLI failed" {:name name :exit exit :error err})))
-          actual (str status " " (if (zero? (alength out))
-                                   "-"
-                                   (.formatHex (.withUpperCase (HexFormat/of)) out)))]
-      (println (str name ": expected " expected ", got " actual))
-      (is (= expected actual) name)
-      (cond
-        (not= expected actual) :unexpected
-        (= expected standard) :conforms
-        :else :known))))
+(defn check-case [[name input expected]]
+  (let [source (str "../tests/" name ".koko")
+        data (when-not (= input "-") (io/file "../tests" input))
+        {:keys [exit out err]} (run-cli data source)
+        status (cond
+                 (and (zero? exit) (empty? err)) "ok"
+                 (and (= exit 1) (#{"Missing kud" "Unexpected kud" "Invalid command" "Invalid UTF-8"} err)) "syntax"
+                 (and (= exit 1) (#{"Cannot move left of the first cell" "Cannot move right of the last cell"} err)) "runtime"
+                 :else (throw (ex-info "CLI failed" {:name name :exit exit :error err})))
+        actual (str status " " (if (empty? out) "-" out))]
+    (println (str name ": expected " expected ", got " actual))
+    (is (= expected actual) name)))
 
 (deftest shared-programs
-  (let [cases (read-table "../tests/cases.txt"
-                          #"([\w-]+(?:/[\w-]+)*) (-|[\w-]+(?:/[\w-]+)*\.in) ((?:ok|syntax|runtime) (?:-|(?:[0-9A-F]{2})+))")
-        file (io/file "deviations.txt")
-        known (when (.exists file)
-                (into {} (read-table file #"([\w-]+(?:/[\w-]+)*) ((?:ok|syntax|runtime) (?:-|(?:[0-9A-F]{2})+))")))
-        names (set (map first cases))]
-    (doseq [name (keys known)]
-      (is (contains? names name) (str "Unknown deviation: " name)))
-    (let [counts (frequencies (map (partial check-case known) cases))]
-      (when-let [report (System/getenv "PETOOH_REPORT")]
-        (spit report (str (:conforms counts 0) " " (:known counts 0)
-                          " 0 " (:unexpected counts 0) "\n"))))))
+  (let [cases (read-cases)
+        passed (count (filter check-case cases))]
+    (when-let [report (System/getenv "PETOOH_REPORT")]
+      (spit report (str passed " " (count cases) "\n")))))
 
 (deftest lines-without-commands
-  (is (= "" (run-program "\n  \n---\n")))
-  (is (= "A" (run-program (str "\nKoKoKoKoKoKoKoKo\n\n"
+  (is (= [] (run-program "\n  \n---\n")))
+  (is (= [65] (run-program (str "\nKoKoKoKoKoKoKoKo\n\n"
                                "Kud Kudah KoKoKoKoKoKoKoKo kudah kO kud\n"
                                "---\nKudah Ko Kukarek\n\n")))))
 
 (deftest nested-loops
-  (is (= "" (run-program "Kud Ko Kud Ko kud Kukarek kud")))
+  (is (= [] (run-program "Kud Ko Kud Ko kud Kukarek kud")))
   (let [source (str "KoKo Kud Kudah KoKo Kud Kudah "
                     "KoKoKoKoKoKoKoKoKoKoKoKoKoKoKoKo "
                     "kudah kO kud kudah kO kud Kudah Kudah Ko Kukarek")]
-    (is (= "A" (run-program source)))))
+    (is (= [65] (run-program source)))))
 
 (deftest deeply-nested-loops
   (let [source (str "Ko" (apply str (repeat 5000 "Kud"))
                     "kO" (apply str (repeat 5000 "kud")) "Kukarek")]
-    (is (= "\u0000" (run-program source)))))
+    (is (= [0] (run-program source)))))
 
 (deftest byte-cells
-  (is (= "A" (run-program (str (apply str (repeat 321 "Ko")) "Kukarek"))))
-  (is (= "ÿ" (run-program "kO Kukarek")))
-  (is (= "" (run-program "Kudkud"))))
+  (is (= [65] (run-program (str (apply str (repeat 321 "Ko")) "Kukarek"))))
+  (is (= [255] (run-program "kO Kukarek")))
+  (is (= [] (run-program "Kudkud"))))
+
+(deftest non-zero-empty-loop
+  (let [step (#'petooh/stepper "Ko Kudkud Kukarek"
+                              (InputStream/nullInputStream) (OutputStream/nullOutputStream))]
+    (is (= [0 1 2 2 2 2] (map first (take 6 (iterate step @#'petooh/initial-state)))))))
+
+(deftest fresh-tape
+  (let [hen (petooh/run-program "Kudah kO")
+        chick (petooh/run-program "")]
+    (is (= 1 (:current-cell hen)))
+    (is (= 255 (get-in hen [:cells 1])))
+    (is (zero? (:current-cell chick)))
+    (is (= 65536 (count (:cells chick))))
+    (is (every? zero? (:cells chick)))))
+
+(deftest syntax-error-before-io
+  (let [in (ByteArrayInputStream. (byte-array [75]))
+        out (ByteArrayOutputStream.)]
+    (is (thrown? clojure.lang.ExceptionInfo (petooh/run-program "kukarek Kukarek Kud" in out)))
+    (is (= 1 (.available in)))
+    (is (zero? (.size out)))))
+
+(deftest failed-read-preserves-output
+  (let [in (proxy [InputStream] [] (read [] (throw (IOException. "Broken feeder"))))
+        out (ByteArrayOutputStream.)]
+    (is (thrown? IOException (petooh/run-program "Kukarek kukarek Kukarek" in (BufferedOutputStream. out))))
+    (is (= [0] (seq (.toByteArray out))))))
+
+(deftest failed-write-stops-before-read
+  (let [broken (proxy [OutputStream] [] (write [_] (throw (IOException. "Broken pipe"))))]
+    (doseq [out [broken (PrintStream. broken)]]
+      (let [in (ByteArrayInputStream. (byte-array [75]))]
+        (is (thrown? IOException (petooh/run-program "Kukarek kukarek" in out)))
+        (is (= 1 (.available in)))))))
 
 (deftest invalid-programs
   (doseq [source ["KudKo" "kud" "KoKuka" "kudah" "K-o"]]

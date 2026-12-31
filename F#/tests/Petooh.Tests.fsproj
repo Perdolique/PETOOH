@@ -9,6 +9,5 @@
     <ProjectReference Include="../Petooh.fsproj" />
     <None Include="../../test.koko" Link="test.koko" CopyToOutputDirectory="PreserveNewest" />
     <None Include="../../tests/**/*.koko;../../tests/**/*.in;../../tests/cases.txt" Link="suite/%(RecursiveDir)%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" />
-    <None Include="../deviations.txt" Condition="Exists('../deviations.txt')" Link="deviations.txt" CopyToOutputDirectory="PreserveNewest" />
   </ItemGroup>
 </Project>

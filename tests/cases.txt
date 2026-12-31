@@ -36,6 +36,8 @@ loops/nested - ok 02010201
 loops/change-cell - ok 00
 loops/return - ok 0001
 io/echo io/k.in ok 4B
+io/skip io/k.in ok 4B
+io/repeat io/ka.in ok 4B41
 io/bytes io/bytes.in ok FF000D0A8041
 io/eof - ok 00
 io/repeated-eof io/k.in ok 4B000001

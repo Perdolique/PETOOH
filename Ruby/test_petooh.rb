@@ -11,31 +11,15 @@ class PetoohTest < Minitest::Test
 
   def test_shared_programs
     suite = File.expand_path("../tests", __dir__)
-    deviations = File.join(__dir__, "deviations.txt")
     result = /(?:ok|syntax|runtime) (?:-|(?:[0-9A-F]{2})+)/
-    known = {}
-    if File.exist?(deviations)
-      File.foreach(deviations, chomp: true) do |line|
-        row = %r{\A([\w-]+(?:/[\w-]+)*) (#{result})\z}.match(line)
-        refute_nil row, "Invalid deviation: #{line}"
-        name, value = row.captures
-        refute known.key?(name), "Duplicate deviation: #{name}"
-        known[name] = value
-      end
-    end
-
     seen = {}
-    conforms = differences = 0
     unexpected = []
     File.foreach(File.join(suite, "cases.txt"), chomp: true) do |line|
       row = %r{\A([\w-]+(?:/[\w-]+)*) (-|[\w-]+(?:/[\w-]+)*\.in) (#{result})\z}.match(line)
       refute_nil row, "Invalid case: #{line}"
-      name, input, standard = row.captures
+      name, input, expected = row.captures
       refute seen.key?(name), "Duplicate case: #{name}"
       seen[name] = true
-      deviation = known.delete(name)
-      refute_equal standard, deviation, "Remove stale deviation: #{name}"
-      expected = deviation || standard
       data = input == "-" ? File::NULL : File.join(suite, input)
       assert File.file?(data), "Invalid input file: #{data}" unless input == "-"
       stdout, stderr, status = run_cli(File.join(suite, "#{name}.koko"), input: data)
@@ -43,6 +27,8 @@ class PetoohTest < Minitest::Test
                 in [0, ""] then "ok"
                 in [1, /\A(?:Unexpected kud|Unmatched Kud|Invalid command) at instruction \d+\n\z/]
                   "syntax"
+                in [1, /\ACannot move (?:left of the first|right of the last) cell\n\z/]
+                  "runtime"
                 else
                   flunk "#{name}: CLI failed (#{status}): #{stderr}"
                 end
@@ -50,19 +36,12 @@ class PetoohTest < Minitest::Test
       actual = "#{outcome} #{bytes}"
       detail = "#{name}: expected #{expected}, got #{actual}"
       puts detail
-      if actual != expected
-        unexpected << detail
-      elsif deviation
-        differences += 1
-      else
-        conforms += 1
-      end
+      unexpected << detail if actual != expected
     end
 
     refute_empty seen, "Empty PETOOH test suite"
-    assert_empty known, "Unknown deviations: #{known.keys.join(', ')}"
     if (path = ENV["PETOOH_REPORT"])
-      File.write(path, "#{conforms} #{differences} 0 #{unexpected.size}\n")
+      File.binwrite(path, "#{seen.size - unexpected.size} #{seen.size}\n")
     end
     assert_empty unexpected, unexpected.join("\n")
   end
@@ -71,28 +50,39 @@ class PetoohTest < Minitest::Test
     check_cli(EXAMPLE, output: "PETOOH")
   end
 
-  def test_empty_program
-    check_program("")
+  def test_syntax_error_leaves_input_unread
+    File.open(File.join(__dir__, "../tests/io/k.in"), "rb") do |input|
+      check_program("kukarek Kukarek Kud", input: input, error: "Unmatched Kud at instruction 3")
+      assert_equal "K", input.read
+    end
   end
 
-  def test_only_complete_commands_are_recognised
-    check_program("K-o 🐓 Ko # comment\nKukarek", output: "\x01")
+  def test_read_failure_preserves_output
+    File.open(File::NULL, "wb") do |input|
+      check_program("Kukarek kukarek Kukarek", input: input, output: "\0", error: /\AI\/O error: /)
+    end
   end
 
-  def test_memory_grows_to_the_left
-    check_program("Ko kudah Kukarek Ko Ko Kudah Kukarek kudah Kukarek", output: "\0\1\2")
+  def test_write_failure_leaves_input_unread
+    File.open(File.join(__dir__, "../tests/io/k.in"), "rb") do |input|
+      File.open(File::NULL, "rb") do |read_only|
+        check_program("Kukarek kukarek", input: input, redirect: read_only, error: /\AI\/O error: /)
+      end
+      assert_equal "K", input.read
+    end
   end
 
-  def test_memory_grows_to_the_right
-    check_program("Ko" + "Kudah" * 32 + "Kukarek" + "kudah" * 32 + "Kukarek", output: "\0\1")
-  end
+  def test_empty_loop_keeps_testing_non_zero_cell
+    program = %w[Ko Kud kud]
+    steps = []
+    program.define_singleton_method(:[]) do |pc|
+      steps << pc
+      throw :stop if steps.size == 5
 
-  def test_all_byte_values
-    check_program("KukarekKo" * 257, output: (0..255).to_a.pack("C*") + "\0")
-  end
-
-  def test_decrement_wraps
-    check_program("kO Kukarek Ko Kukarek", output: "\xff\0".b)
+      super(pc)
+    end
+    catch(:stop) { PETOOH.run(program) }
+    assert_equal [0, 1, 2, 2, 2], steps
   end
 
   def test_increment_wraps_before_loop
@@ -176,10 +166,10 @@ class PetoohTest < Minitest::Test
     end
   end
 
-  def run_cli(*args, input: File::NULL)
+  def run_cli(*args, input: File::NULL, redirect: nil)
     Tempfile.create("stdout") do |stdout|
       Tempfile.create("stderr") do |stderr|
-        pid = Process.spawn(RbConfig.ruby, "-w", SCRIPT, *args, in: input, out: stdout, err: stderr)
+        pid = Process.spawn(RbConfig.ruby, "-w", SCRIPT, *args, in: input, out: redirect || stdout, err: stderr)
         child = Process.detach(pid)
         unless child.join(10)
           Process.kill("KILL", pid)
@@ -191,10 +181,14 @@ class PetoohTest < Minitest::Test
     end
   end
 
-  def check_cli(*args, output: "", error: nil)
-    stdout, stderr, status = run_cli(*args)
+  def check_cli(*args, output: "", error: nil, **io)
+    stdout, stderr, status = run_cli(*args, **io)
     assert_equal error ? 1 : 0, status.exitstatus, stderr
     assert_equal output, stdout
-    assert_equal [error].compact, stderr.lines(chomp: true)
+    if error.is_a?(Regexp)
+      assert_match error, stderr
+    else
+      assert_equal [error].compact, stderr.lines(chomp: true)
+    end
   end
 end

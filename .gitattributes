@@ -1,4 +1,3 @@
 /tests/**/*.koko -text
 /tests/**/*.in -text
 /tests/cases.txt text eol=lf
-/*/deviations.txt text eol=lf

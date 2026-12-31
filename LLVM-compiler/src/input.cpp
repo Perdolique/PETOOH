@@ -1,7 +1,6 @@
 #include "input.hpp"
 
 #include <algorithm>
-#include <cctype>
 #include <format>
 #include <istream>
 #include <iterator>
@@ -17,8 +16,8 @@ struct Command {
 constexpr Command commands[] = {
     {"Kudah", Instr::INC_POS},  {"kudah", Instr::DEC_POS},
     {"Ko", Instr::INC_BYTE},    {"kO", Instr::DEC_BYTE},
-    {"Kukarek", Instr::OUTPUT}, {"Kud", Instr::LOOP_START},
-    {"kud", Instr::LOOP_END},
+    {"Kukarek", Instr::OUTPUT}, {"kukarek", Instr::INPUT},
+    {"Kud", Instr::LOOP_START}, {"kud", Instr::LOOP_END},
 };
 
 struct Position {
@@ -35,9 +34,10 @@ readAndCheckInstructions(std::istream &input) {
   std::string line;
   for (std::size_t number = 1; std::getline(input, line); ++number) {
     std::string_view rest = line;
+    if (number == 1 && rest.starts_with("\xEF\xBB\xBF"))
+      rest.remove_prefix(3);
     while (!rest.empty()) {
-      if (rest.front() == '-' ||
-          std::isspace(static_cast<unsigned char>(rest.front()))) {
+      if (std::string_view(" \t\r-").contains(rest.front())) {
         rest.remove_prefix(1);
         continue;
       }

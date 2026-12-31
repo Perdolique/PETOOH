@@ -33,7 +33,7 @@ The rooster announces himself.
 PETOOH
 ```
 
-The program writes six letters. The JavaScript command-line tool adds a line feed. Try the [eight henhouse lessons](examples/README.md) to count eggs, teach the chicks their ABCs or draw the rooster above.
+The rooster writes exactly six bytes. Your shell prompt may land right next to his tail. Try the [eight henhouse lessons](examples/README.md) to count eggs, teach the chicks their ABCs or draw the rooster above.
 
 ## Eight calls
 
@@ -50,7 +50,7 @@ The [language standard](SPEC.md) gives the rooster a tape of 65,536 cells, all s
 | `Kud` | `[` | If the current byte is zero, skip past the matching `kud`. |
 | `kud` | `]` | If the current byte is non-zero, jump back to the start of the loop body. |
 
-Mind the capital `K`. `Kukarek` crows and `kukarek` listens. See [which birds can listen](COMPATIBILITY.md#who-listens) before trying the echo lesson.
+Mind the capital `K`. `Kukarek` crows and `kukarek` listens. Feed the [echo chick](examples/README.md#8-repeat-after-the-rooster) one byte and it will send the same byte back.
 
 ## How to spell PETOOH
 
@@ -68,7 +68,7 @@ Calls are case-sensitive. You can run them together or put spaces, tabs, line br
 
 ## Pick a bird
 
-Each name links to the setup guide. The tool links take you to the files that set the versions. Check the [compatibility table](COMPATIBILITY.md) before relying on a particular tape size, input call or output byte.
+Each name links to the setup guide. The tool links take you to the files that set the versions. See the [compatibility notes](COMPATIBILITY.md) for changes to older programs and library calls. Bringing a new bird? [Run the shared tests](tests/README.md#add-a-bird).
 
 | Guide | Kind | Tools |
 | --- | --- | --- |
@@ -78,10 +78,10 @@ Each name links to the setup guide. The tool links take you to the files that se
 | [C# with debugger](CSharpWithDebug/README.md) | Interpreter and debugger | [.NET SDK](CSharpWithDebug/global.json) |
 | [F#](F%23/README.md) | Interpreter | [.NET SDK](F%23/global.json) |
 | [Go](Go/README.md) | Interpreter | [Go](Go/go.mod) |
-| [Haskell](Haskell/README.md) | Interpreter with input | [GHC](Haskell/petooh.cabal), Cabal |
+| [Haskell](Haskell/README.md) | Interpreter | [GHC](Haskell/petooh.cabal), Cabal |
 | [Java](Java/README.md) | JVM bytecode compiler | [JDK](Java/build.gradle) |
 | [JavaScript](JavaScript/README.md) | Interpreter | [Node.js](JavaScript/.node-version) |
-| [LLVM](LLVM-compiler/README.md) | LLVM bitcode compiler | [CMake, LLVM](LLVM-compiler/CMakeLists.txt), Clang, C++ standard library |
+| [LLVM](LLVM-compiler/README.md) | LLVM bitcode compiler | [CMake, LLVM](LLVM-compiler/CMakeLists.txt), Clang, C++ standard library, [Python 3.9 or later](LLVM-compiler/tests/CMakeLists.txt) for tests |
 | [Perl](Perl/README.md) | Interpreter | [Perl](Perl/petooh.pl) |
 | [PHP](PHP/README.md) | Interpreter | [PHP CLI](PHP/.php-version) |
 | [Python](Python/README.md) | Interpreter | [Python](Python/.python-version) |
