@@ -24,3 +24,5 @@ npm test
 ```
 
 The test command downloads open-abap-core and translates the classes into JavaScript. It excludes the SAP GUI code from `START-OF-SELECTION` onwards.
+
+After ABAP Unit, the chick runs the [shared programs](../tests/README.md) through the translated class. The tests compare the returned characters and errors. The class takes text and has no separate input parameter. The log marks checks it cannot make, including invalid UTF-8 on file load and the bytes sent to SAP GUI, as `Not tested`.
