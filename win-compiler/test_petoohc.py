@@ -1,3 +1,5 @@
+import os
+import re
 import shutil
 import subprocess
 import sys
@@ -18,14 +20,17 @@ class CompilerTests(unittest.TestCase):
         self.source = self.directory / "my program.koko"
         self.exe = self.source.with_suffix(".exe")
 
-    def compile(self, *args: Path | str, error: str = "") -> None:
-        result = subprocess.run(
+    def invoke_compiler(self, *args: Path | str) -> subprocess.CompletedProcess[bytes]:
+        return subprocess.run(
             [sys.executable, "-W", "error", COMPILER, *args],
             cwd=self.directory,
             capture_output=True,
             check=False,
             timeout=30,
         )
+
+    def compile(self, *args: Path | str, error: str = "") -> None:
+        result = self.invoke_compiler(*args)
         self.assertEqual(result.returncode, 1 if error else 0, result.stderr)
         self.assertEqual(result.stdout, b"")
         if error:
@@ -55,6 +60,74 @@ class CompilerTests(unittest.TestCase):
         self.source.write_text(code, encoding="utf-8")
         self.compile(self.source, error=error)
         self.assertFalse(self.exe.exists())
+
+    def run_case(self, source: Path, stdin: bytes) -> str:
+        with TemporaryDirectory(dir=self.directory) as work:
+            program = Path(work) / "chick.koko"
+            shutil.copyfile(source, program)
+            compiler = self.invoke_compiler(program)
+            self.assertEqual(compiler.stdout, b"")
+            if compiler.returncode == 1 and re.fullmatch(
+                rb"(Invalid command|Unexpected kud|Unmatched Kud) at instruction \d+",
+                compiler.stderr.strip(),
+            ):
+                self.assertFalse(program.with_suffix(".exe").exists())
+                return "syntax -"
+            self.assertEqual(compiler.returncode, 0, compiler.stderr)
+            self.assertEqual(compiler.stderr, b"")
+            result = subprocess.run(
+                [program.with_suffix(".exe")],
+                input=stdin,
+                capture_output=True,
+                timeout=5,
+            )
+            self.assertIn(result.returncode, (0, 1))
+            self.assertEqual(result.stderr, b"")
+            status = "runtime" if result.returncode else "ok"
+            return status + " " + (result.stdout.hex().upper() or "-")
+
+    def test_shared_programs(self):
+        suite = Path(__file__).resolve().parents[1] / "tests"
+        result = r"((?:ok|syntax|runtime) (?:-|(?:[0-9A-F]{2})+))"
+        known = {}
+        deviations = Path(__file__).with_name("deviations.txt")
+        if deviations.exists():
+            for line in deviations.read_text("ascii").splitlines():
+                match = re.fullmatch(r"([\w/-]+) " + result, line)
+                self.assertIsNotNone(match, line)
+                name, value = match.groups()
+                self.assertNotIn(name, known)
+                known[name] = value
+
+        seen = set()
+        conforms = differences = unexpected = 0
+        for line in (suite / "cases.txt").read_text("ascii").splitlines():
+            match = re.fullmatch(r"([\w/-]+) (-|[\w/-]+\.in) " + result, line)
+            self.assertIsNotNone(match, line)
+            name, data, standard = match.groups()
+            self.assertNotIn(name, seen)
+            seen.add(name)
+            deviation = known.pop(name, None)
+            self.assertNotEqual(deviation, standard, f"Remove stale deviation: {name}")
+            expected = deviation or standard
+            with self.subTest(program=name):
+                stdin = b"" if data == "-" else (suite / data).read_bytes()
+                actual = self.run_case(suite / f"{name}.koko", stdin)
+                print(f"{name}: expected {expected}, got {actual}")
+                if actual != expected:
+                    unexpected += 1
+                elif deviation:
+                    differences += 1
+                else:
+                    conforms += 1
+                self.assertEqual(actual, expected)
+
+        self.assertTrue(seen, "Empty PETOOH test suite")
+        self.assertFalse(known, f"Unknown deviations: {list(known)}")
+        if report := os.environ.get("PETOOH_REPORT"):
+            Path(report).write_text(
+                f"{conforms} {differences} 0 {unexpected}\n", encoding="ascii"
+            )
 
     def test_repository_example(self):
         shutil.copyfile(EXAMPLE, self.source)
