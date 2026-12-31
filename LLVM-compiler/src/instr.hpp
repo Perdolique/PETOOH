@@ -6,6 +6,7 @@ enum class Instr {
   INC_BYTE,
   DEC_BYTE,
   OUTPUT,
+  INPUT,
   LOOP_START,
   LOOP_END
 };

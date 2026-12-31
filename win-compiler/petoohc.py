@@ -7,15 +7,18 @@ import sys
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
-COMMAND = re.compile(r"Kudah|kudah|Kukarek|Ko|kO|Kud|kud")
+COMMAND = re.compile(r"Kudah|kudah|Kukarek|kukarek|Ko|kO|Kud|kud")
 
 HEADER = """format PE64 console
 entry start
 include 'win64a.inc'
 
+ERROR_HANDLE_EOF = 38
+ERROR_BROKEN_PIPE = 109
+
 section '.bss' data readable writeable
-    written dd ?
-    tape rb 65535
+    transferred dd ?
+    tape rb 65536
     tape_end:
 
 section '.text' code readable executable
@@ -23,9 +26,11 @@ start:
     sub rsp, 8
     invoke GetStdHandle, STD_OUTPUT_HANDLE
     mov rdi, rax
+    invoke GetStdHandle, STD_INPUT_HANDLE
+    mov r12, rax
     lea rbx, [tape]
     lea rbp, [tape_end]
-    lea rsi, [tape + 32767]
+    mov rsi, rbx
 """
 
 FOOTER = """
@@ -34,11 +39,29 @@ failed:
     invoke ExitProcess, 1
 
 proc write_byte
-    invoke WriteFile, rdi, rsi, 1, written, 0
+    invoke WriteFile, rdi, rsi, 1, transferred, 0
     test eax, eax
     jz failed
-    cmp [written], 1
+    cmp [transferred], 1
     jne failed
+    ret
+endp
+
+proc read_byte
+    invoke ReadFile, r12, rsi, 1, transferred, 0
+    test eax, eax
+    jnz .check_count
+    invoke GetLastError
+    cmp eax, ERROR_BROKEN_PIPE
+    je .eof
+    cmp eax, ERROR_HANDLE_EOF
+    jne failed
+.eof:
+    mov byte [rsi], 0
+    ret
+.check_count:
+    cmp [transferred], 0
+    je .eof
     ret
 endp
 
@@ -54,10 +77,12 @@ section '.reloc' fixups data readable discardable
 
 
 def parse(code: str) -> list[str]:
-    code = re.sub(r"[^adehkKoOru]+", "", code)
     commands = []
-    offset = 0
+    offset = 1 if code.startswith("\ufeff") else 0
     while offset < len(code):
+        if code[offset] in " \t\r\n-":
+            offset += 1
+            continue
         token = COMMAND.prefixmatch(code, offset)
         if token is None:
             raise ValueError(f"Invalid command at instruction {len(commands) + 1}")
@@ -86,6 +111,8 @@ def generate(code: str) -> str:
                 lines.append("    dec rsi\n    cmp rsi, rbx\n    jb failed")
             case "Kukarek":
                 lines.append("    call write_byte")
+            case "kukarek":
+                lines.append("    call read_byte")
             case "Kud":
                 openings.append(index)
                 lines.append(
@@ -140,8 +167,11 @@ def main() -> int:
 
     path = sys.argv[1]
     try:
-        with open(path, encoding="ascii", errors="ignore") as source_file:
+        with open(path, encoding="utf-8") as source_file:
             code = source_file.read()
+    except UnicodeDecodeError:
+        print("Invalid UTF-8", file=sys.stderr)
+        return 1
     except OSError:
         print(f"Cannot read file: {path}", file=sys.stderr)
         return 1

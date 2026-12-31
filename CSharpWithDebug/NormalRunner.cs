@@ -2,9 +2,10 @@ using petooh;
 
 public class NormalRunner : IRunner
 {
-    public void Run(Interpreter interpreter)
+    public void Run(Interpreter interpreter, Stream output)
     {
-        while (interpreter.Next(Console.Write))
+        using var input = StandardIO.OpenInput();
+        while (interpreter.Next(input, output))
         {
         }
     }

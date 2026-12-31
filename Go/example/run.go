@@ -6,15 +6,18 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"os/signal"
+	"syscall"
 
 	"github.com/Ky6uk/PETOOH/Go/petooh"
 )
 
 func main() {
-	os.Exit(run(os.Args[1:], os.Stdout, os.Stderr))
+	signal.Ignore(syscall.SIGPIPE)
+	os.Exit(run(os.Args[1:], os.Stdin, os.Stdout, os.Stderr))
 }
 
-func run(args []string, stdout, stderr io.Writer) int {
+func run(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 	const usage = "Usage: petooh <file.koko>"
 	flags := flag.NewFlagSet("petooh", flag.ContinueOnError)
 	flags.SetOutput(io.Discard)
@@ -35,10 +38,16 @@ func run(args []string, stdout, stderr io.Writer) int {
 	}
 	defer file.Close()
 
-	if err := petooh.Process(file, stdout); err != nil {
-		if pathErr, ok := errors.AsType[*os.PathError](err); ok && pathErr.Op == "read" {
+	if err := petooh.Process(file, stdin, stdout); err != nil {
+		pathErr, ok := errors.AsType[*os.PathError](err)
+		switch {
+		case ok && pathErr.Op == "read" && pathErr.Path == file.Name():
 			fmt.Fprintln(stderr, "Cannot read the program file.")
-		} else {
+		case ok && pathErr.Op == "read":
+			fmt.Fprintln(stderr, "Cannot read input.")
+		case ok && pathErr.Op == "write":
+			fmt.Fprintln(stderr, "Cannot write output.")
+		default:
 			fmt.Fprintln(stderr, err)
 		}
 		return 1

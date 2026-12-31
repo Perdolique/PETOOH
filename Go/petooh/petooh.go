@@ -6,29 +6,27 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"strings"
 )
 
-// Process reads a PETOOH program from r and writes one byte per Kukarek to w.
-// It checks all commands and loop pairs before execution.
-func Process(r io.Reader, w io.Writer) error {
-	source, err := io.ReadAll(r)
+// Process checks the whole source before running it on a fresh tape.
+// Each kukarek reads one byte from input and each Kukarek writes one to output.
+func Process(source, input io.Reader, output io.Writer) error {
+	code, err := io.ReadAll(source)
 	if err != nil {
 		return fmt.Errorf("read program: %w", err)
-	}
-
-	code := source[:0]
-	for _, b := range source {
-		if strings.IndexByte("adehkKoOru", b) >= 0 {
-			code = append(code, b)
-		}
 	}
 
 	program, err := parse(code)
 	if err != nil {
 		return err
 	}
-	return execute(program, w)
+	m := machine{input: input, output: output}
+	for m.pc < len(program) {
+		if err := m.step(program[m.pc]); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 type instruction struct {
@@ -37,7 +35,7 @@ type instruction struct {
 }
 
 func nextCommand(code []byte) string {
-	for _, cmd := range []string{"Kudah", "kudah", "Ko", "kO", "Kukarek", "Kud", "kud"} {
+	for _, cmd := range []string{"Kudah", "kudah", "Ko", "kO", "Kukarek", "kukarek", "Kud", "kud"} {
 		if bytes.HasPrefix(code, []byte(cmd)) {
 			return cmd
 		}
@@ -46,9 +44,14 @@ func nextCommand(code []byte) string {
 }
 
 func parse(code []byte) ([]instruction, error) {
+	code = bytes.TrimPrefix(code, []byte("\uFEFF"))
 	var program []instruction
 	var openings []int
-	for len(code) > 0 {
+	for {
+		code = bytes.TrimLeft(code, " \t\r\n-")
+		if len(code) == 0 {
+			break
+		}
 		i := len(program)
 		cmd := nextCommand(code)
 		inst := instruction{command: cmd}
@@ -75,43 +78,67 @@ func parse(code []byte) ([]instruction, error) {
 	return program, nil
 }
 
-func execute(program []instruction, w io.Writer) error {
-	cells := []byte{0}
-	pointer := 0
-	for pc := 0; pc < len(program); pc++ {
-		inst := program[pc]
-		switch inst.command {
-		case "Ko":
-			cells[pointer]++
-		case "kO":
-			cells[pointer]--
-		case "Kudah":
-			pointer++
-			if pointer == len(cells) {
-				cells = append(cells, 0)
-			}
-		case "kudah":
-			if pointer == 0 {
-				return errors.New("cannot move left of the first cell")
-			}
-			pointer--
-		case "Kukarek":
-			n, err := w.Write(cells[pointer : pointer+1])
-			if err != nil {
-				return fmt.Errorf("write output: %w", err)
-			}
-			if n != 1 {
-				return io.ErrShortWrite
-			}
-		case "Kud":
-			if cells[pointer] == 0 {
-				pc = inst.jump
-			}
-		case "kud":
-			if cells[pointer] != 0 {
-				pc = inst.jump
-			}
+type machine struct {
+	cells   [65_536]byte
+	pointer int
+	pc      int
+	input   io.Reader
+	output  io.Writer
+}
+
+func (m *machine) step(inst instruction) error {
+	cell := m.cells[m.pointer : m.pointer+1]
+	switch inst.command {
+	case "Ko":
+		cell[0]++
+	case "kO":
+		cell[0]--
+	case "Kudah":
+		if m.pointer == len(m.cells)-1 {
+			return errors.New("cannot move right of the last cell")
+		}
+		m.pointer++
+	case "kudah":
+		if m.pointer == 0 {
+			return errors.New("cannot move left of the first cell")
+		}
+		m.pointer--
+	case "Kukarek":
+		n, err := m.output.Write(cell)
+		if err != nil {
+			return fmt.Errorf("write output: %w", err)
+		}
+		if n != 1 {
+			return io.ErrShortWrite
+		}
+	case "kukarek":
+		if err := readCell(m.input, cell); err != nil {
+			return fmt.Errorf("read input: %w", err)
+		}
+	case "Kud":
+		if cell[0] == 0 {
+			m.pc = inst.jump
+		}
+	case "kud":
+		if cell[0] != 0 {
+			m.pc = inst.jump
 		}
 	}
+	m.pc++
 	return nil
+}
+
+func readCell(input io.Reader, cell []byte) error {
+	for {
+		n, err := input.Read(cell)
+		if err == io.EOF {
+			if n == 0 {
+				cell[0] = 0
+			}
+			return nil
+		}
+		if err != nil || n > 0 {
+			return err
+		}
+	}
 }

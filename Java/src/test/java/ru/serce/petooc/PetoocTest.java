@@ -5,19 +5,32 @@ import org.junit.jupiter.api.io.TempDir;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.ValueSource;
 
+import java.io.ByteArrayInputStream;
+import java.io.ByteArrayOutputStream;
 import java.io.IOException;
+import java.io.InputStream;
+import java.io.OutputStream;
+import java.io.PrintStream;
 import java.lang.classfile.ClassFile;
+import java.lang.classfile.ClassTransform;
+import java.lang.classfile.Instruction;
+import java.lang.classfile.Opcode;
+import java.lang.constant.ClassDesc;
+import java.lang.constant.MethodTypeDesc;
+import java.lang.reflect.InvocationTargetException;
+import java.net.URL;
+import java.net.URLClassLoader;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
-import java.util.HashMap;
 import java.util.HashSet;
 import java.util.HexFormat;
 import java.util.List;
 import java.util.concurrent.TimeUnit;
 import java.util.regex.Pattern;
 
+import static java.lang.constant.ConstantDescs.*;
 import static org.junit.jupiter.api.Assertions.*;
 
 class PetoocTest {
@@ -47,15 +60,30 @@ class PetoocTest {
     }
 
     @Test
-    void skipsLoopWithLongBranch() throws Exception {
-        String program = "Kud " + "Ko".repeat(5000) + " kud " + "Ko".repeat(65) + "Kukarek";
+    void skipsDeeplyNestedLoopsAcrossMethods() throws Exception {
+        String program = "Kud".repeat(50_000) + "Ko".repeat(5000) + "kud".repeat(50_000)
+                + "Ko".repeat(65) + "Kukarek";
         assertOutput(source(program), "example", "A");
     }
 
     @Test
-    void reportsOversizedMethod() throws Exception {
-        assertError(compile(source("Ko".repeat(10000)).toString()));
-        assertFalse(Files.exists(directory.resolve("example.class")));
+    void runsTenThousandIncrements() throws Exception {
+        assertOutput(source("Ko".repeat(10000) + "Kukarek"), "example", "\u0010");
+    }
+
+    @Test
+    void dispatcherFitsTheJvmMethodLimitForMillionsOfCommands() {
+        var owner = ClassDesc.of("Flock");
+        var classFile = ClassFile.of();
+        byte[] bytes = classFile.build(owner, builder -> Petooc.emitDispatcher(builder, owner, 8_500_000));
+        assertEquals(List.of(), classFile.verify(bytes));
+    }
+
+    @Test
+    void repeatsAcrossGroupsOfMethods() throws Exception {
+        String program = "KoKo Kud " + "Kudah kudah ".repeat(1500) + "Kukarek Kukarek "
+                + "Kudah kudah ".repeat(32_000) + "Kukarek kO kud";
+        assertOutput(source(program), "example", "\u0002\u0002\u0002\u0001\u0001\u0001");
     }
 
     @Test
@@ -77,7 +105,7 @@ class PetoocTest {
     }
 
     @ParameterizedTest
-    @ValueSource(strings = {"KudKo", "kud", "KoKuka"})
+    @ValueSource(strings = {"KudKo", "kud", "KoKuka", "kukarek Kukarek Kud", "K-o"})
     void rejectsMalformedProgram(String program) throws Exception {
         assertError(compile(source(program).toString()));
         assertFalse(Files.exists(directory.resolve("example.class")));
@@ -99,24 +127,80 @@ class PetoocTest {
         assertError(compile(source("Ko").toString()));
     }
 
+    @Test
+    void keepsTheFirstByteWhenReadingFails() throws Exception {
+        var failure = new IOException("Empty feed bin");
+        var input = new InputStream() {
+            public int read() throws IOException {
+                throw failure;
+            }
+        };
+        var output = new ByteArrayOutputStream();
+        assertSame(failure, runWithBrokenStream(input, output));
+        assertArrayEquals(new byte[] {0}, output.toByteArray());
+    }
+
+    @Test
+    void stopsBeforeReadingWhenWritingFails() throws Exception {
+        var input = new ByteArrayInputStream(new byte[] {0x4B});
+        var output = new OutputStream() {
+            public void write(int value) throws IOException {
+                throw new IOException("No room in the nest");
+            }
+        };
+        assertInstanceOf(IOException.class, runWithBrokenStream(input, output));
+        assertEquals(0x4B, input.read());
+    }
+
+    private Throwable runWithBrokenStream(InputStream input, OutputStream output) throws Exception {
+        Result compiler = compile(source("Kukarek kukarek Kukarek").toString());
+        assertEquals(0, compiler.exitCode(), compiler.err());
+        var stdin = System.in;
+        var stdout = System.out;
+        try (var loader = new URLClassLoader(new URL[] {directory.toUri().toURL()})) {
+            var main = loader.loadClass("example").getMethod("main", String[].class);
+            System.setIn(input);
+            System.setOut(new PrintStream(output));
+            return assertThrows(InvocationTargetException.class,
+                    () -> main.invoke(null, (Object) new String[0])).getCause();
+        } finally {
+            System.setIn(stdin);
+            System.setOut(stdout);
+        }
+    }
+
+    @Test
+    void rechecksTheCellInANonzeroEmptyLoop() throws Exception {
+        Result compiler = compile(source("kukarek Kudkud").toString());
+        assertEquals(0, compiler.exitCode(), compiler.err());
+        var file = directory.resolve("example.class");
+        var classFile = ClassFile.of();
+        var system = ClassDesc.of("java.lang.System");
+        var input = ClassDesc.of("java.io.InputStream");
+        var output = ClassDesc.of("java.io.PrintStream");
+        // Record each cell check and feed zero to the third check to stop the loop.
+        Files.write(file, classFile.transformClass(classFile.parse(file),
+                ClassTransform.transformingMethodBodies((code, element) -> {
+                    code.with(element);
+                    if (element instanceof Instruction op && op.opcode() == Opcode.BALOAD) {
+                        code.getstatic(system, "out", output).swap()
+                                .invokevirtual(output, "write", MethodTypeDesc.of(CD_void, CD_int))
+                                .getstatic(system, "out", output).invokevirtual(output, "flush", MTD_void)
+                                .getstatic(system, "in", input)
+                                .invokevirtual(input, "read", MethodTypeDesc.of(CD_int));
+                    }
+                })));
+        Path feed = Files.write(directory.resolve("feed.in"), new byte[] {1, 1, 1, 0});
+        Result program = java(directory, feed, List.of("-cp", ".", "example"));
+        assertEquals(0, program.exitCode(), program.err());
+        assertArrayEquals(new byte[] {1, 1, 1}, program.bytes());
+    }
+
     private static final Path SUITE = Path.of("../tests");
     private static final Pattern CASE = Pattern.compile("([\\w-]+(?:/[\\w-]+)*) (-|[\\w-]+(?:/[\\w-]+)*\\.in) ((?:ok|syntax|runtime) (?:-|(?:[0-9A-F]{2})+))");
-    private static final Pattern DEVIATION = Pattern.compile("([\\w-]+(?:/[\\w-]+)*) ((?:ok|syntax|runtime) (?:-|(?:[0-9A-F]{2})+))");
 
     @Test
     void checksSharedPrograms() throws Exception {
-        var known = new HashMap<String, String>();
-        Path deviations = Path.of("deviations.txt");
-        if (Files.exists(deviations)) {
-            for (String line : Files.readAllLines(deviations)) {
-                var row = DEVIATION.matcher(line);
-                assertTrue(row.matches(), line);
-                assertNull(known.put(row.group(1), row.group(2)), "Duplicate deviation: " + line);
-            }
-        }
-
-        int conforms = 0;
-        int differences = 0;
         var unexpected = new ArrayList<String>();
         var names = new HashSet<String>();
         for (String line : Files.readAllLines(SUITE.resolve("cases.txt"))) {
@@ -124,26 +208,18 @@ class PetoocTest {
             assertTrue(row.matches(), line);
             String name = row.group(1);
             assertTrue(names.add(name), "Duplicate case: " + name);
-            String standard = row.group(3);
-            String deviation = known.remove(name);
-            assertNotEquals(standard, deviation, "Remove stale deviation: " + name);
-            String expected = deviation == null ? standard : deviation;
+            String expected = row.group(3);
             String actual = runCase(name, row.group(2));
             String detail = name + ": expected " + expected + ", got " + actual;
             System.out.println(detail);
             if (!actual.equals(expected)) {
                 unexpected.add(detail);
-            } else if (deviation == null) {
-                conforms++;
-            } else {
-                differences++;
             }
         }
         assertFalse(names.isEmpty(), "Empty PETOOH test suite");
-        assertTrue(known.isEmpty(), "Unknown deviations: " + known.keySet());
         String report = System.getenv("PETOOH_REPORT");
         if (report != null) {
-            Files.writeString(Path.of(report), conforms + " " + differences + " 0 " + unexpected.size() + "\n");
+            Files.writeString(Path.of(report), (names.size() - unexpected.size()) + " " + names.size() + "\n");
         }
         assertTrue(unexpected.isEmpty(), String.join("\n", unexpected));
     }
@@ -156,7 +232,7 @@ class PetoocTest {
         var compiler = java(work, null, List.of("-jar", System.getProperty("petooc.jar"), "Chick.koko"));
         assertEquals("", compiler.out(), name);
         if (compiler.exitCode() == 1 && compiler.err().strip().matches(
-                "Compiler error: (Invalid command at position \\d+|Unexpected kud|Missing kud|Input length = \\d+)")) {
+                "Compiler error: (Invalid command at position \\d+|Unexpected kud|Missing kud|Invalid UTF-8)")) {
             return "syntax -";
         }
         assertEquals(0, compiler.exitCode(), name + ": " + compiler.err());
@@ -164,7 +240,7 @@ class PetoocTest {
         var program = java(work, data, List.of("-cp", ".", "Chick"));
         String status = "ok";
         if (program.exitCode() == 1 && program.err().startsWith(
-                "Exception in thread \"main\" java.lang.ArrayIndexOutOfBoundsException:")) {
+                "Exception in thread \"main\" java.lang.IndexOutOfBoundsException:")) {
             status = "runtime";
         } else {
             assertEquals(0, program.exitCode(), name + ": " + program.err());
@@ -184,7 +260,7 @@ class PetoocTest {
         assertEquals("", compiler.err());
         Result program = java(List.of("-cp", ".", className));
         assertEquals(0, program.exitCode(), program.err());
-        assertEquals(expected, program.out());
+        assertArrayEquals(expected.getBytes(StandardCharsets.ISO_8859_1), program.bytes());
     }
 
     private void assertError(Result result) {

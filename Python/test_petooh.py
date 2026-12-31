@@ -3,10 +3,13 @@ import re
 import subprocess
 import sys
 import unittest
+from io import BufferedReader, BufferedWriter, BytesIO
 from pathlib import Path
 from tempfile import TemporaryDirectory
+from types import SimpleNamespace
+from unittest.mock import patch
 
-from petooh import Interpreter
+from petooh import Interpreter, parse
 
 SCRIPT = Path(__file__).with_name("petooh.py")
 EXAMPLE = SCRIPT.parent.parent / "test.koko"
@@ -46,14 +49,14 @@ class CommandLineTests(unittest.TestCase):
             self.assertEqual(result.stderr, b"")
             status = "ok"
         elif re.fullmatch(
-            rb"(Invalid command|Unexpected kud|Unmatched Kud) at instruction \d+",
-            result.stderr.strip(),
+            rb"((Invalid command|Unexpected kud|Unmatched Kud) at instruction \d+|Invalid UTF-8 source)\r?\n",
+            result.stderr,
         ):
             status = "syntax"
         else:
-            self.assertIn(
-                result.stderr.strip(),
-                (b"Cannot move left of the first cell", b"Cannot move right of the last cell"),
+            self.assertRegex(
+                result.stderr,
+                rb"^Cannot move (left of the first|right of the last) cell\r?\n\Z",
             )
             status = "runtime"
         return status + " " + (result.stdout.hex().upper() or "-")
@@ -61,46 +64,26 @@ class CommandLineTests(unittest.TestCase):
     def test_shared_programs(self):
         suite = Path(__file__).resolve().parents[1] / "tests"
         result = r"((?:ok|syntax|runtime) (?:-|(?:[0-9A-F]{2})+))"
-        known = {}
-        deviations = Path(__file__).with_name("deviations.txt")
-        if deviations.exists():
-            for line in deviations.read_text("ascii").splitlines():
-                match = re.fullmatch(r"([\w-]+(?:/[\w-]+)*) " + result, line)
-                self.assertIsNotNone(match, line)
-                name, value = match.groups()
-                self.assertNotIn(name, known)
-                known[name] = value
-
         seen = set()
-        conforms = differences = unexpected = 0
-        for line in (suite / "cases.txt").read_text("ascii").splitlines():
+        passed = completed = 0
+        rows = (suite / "cases.txt").read_bytes().decode("ascii").removesuffix("\n")
+        for line in rows.split("\n"):
             match = re.fullmatch(r"([\w-]+(?:/[\w-]+)*) (-|[\w-]+(?:/[\w-]+)*\.in) " + result, line)
             self.assertIsNotNone(match, line)
-            name, data, standard = match.groups()
+            name, data, expected = match.groups()
             self.assertNotIn(name, seen)
             seen.add(name)
-            deviation = known.pop(name, None)
-            self.assertNotEqual(deviation, standard, f"Remove stale deviation: {name}")
-            expected = deviation or standard
             with self.subTest(program=name):
                 stdin = b"" if data == "-" else (suite / data).read_bytes()
                 actual = self.run_case(suite / f"{name}.koko", stdin)
                 print(f"{name}: expected {expected}, got {actual}")
-                if actual != expected:
-                    unexpected += 1
-                elif deviation:
-                    differences += 1
-                else:
-                    conforms += 1
+                completed += 1
                 self.assertEqual(actual, expected)
+                passed += 1
 
-        self.assertTrue(seen, "Empty PETOOH test suite")
-        self.assertFalse(known, f"Unknown deviations: {list(known)}")
         report = os.environ.get("PETOOH_REPORT")
-        if report and conforms + differences + unexpected == len(seen):
-            Path(report).write_text(
-                f"{conforms} {differences} 0 {unexpected}\n", encoding="ascii"
-            )
+        if report and completed == len(seen):
+            Path(report).write_bytes(f"{passed} {completed}\n".encode("ascii"))
 
     def test_repository_example(self):
         self.check_cli(EXAMPLE, output=b"PETOOH")
@@ -109,7 +92,7 @@ class CommandLineTests(unittest.TestCase):
         self.check_program("")
 
     def test_separators_and_new_cells(self):
-        self.check_program("Ko Kud-ah\nKukarek kudah Kukarek", output=b"\x00\x01")
+        self.check_program("Ko-Kudah\nKukarek kudah Kukarek", output=b"\x00\x01")
 
     def test_byte_boundaries(self):
         self.check_program("kO Kukarek Ko Kukarek", output=b"\xff\x00")
@@ -166,24 +149,106 @@ class CommandLineTests(unittest.TestCase):
 
     def test_right_boundary(self):
         self.check_program(
-            "Kudah" * Interpreter.MAX_MEM, error="Cannot move right of the last cell"
+            "Kudah" * 65_535 + "Ko Kukarek Kudah",
+            output=b"\x01",
+            error="Cannot move right of the last cell",
         )
+
+    def test_write_error_is_reported_once_even_at_shutdown(self):
+        with EXAMPLE.open("rb") as unwritable:
+            result = subprocess.run(
+                [sys.executable, "-W", "error", SCRIPT, EXAMPLE],
+                stdout=unwritable,
+                stderr=subprocess.PIPE,
+                timeout=5,
+            )
+        self.assertEqual(result.returncode, 1, result.stderr)
+        self.assertEqual(result.stderr.splitlines(), [b"Cannot write output"])
 
 
 class InterpreterTests(unittest.TestCase):
-    def test_empty_memory(self):
-        with self.assertRaisesRegex(ValueError, "At least one cell"):
-            Interpreter(maxmem=0)
+    def setUp(self):
+        self.rooster = Interpreter()
+        self.feed = BytesIO(b"o")
+        self.output = BytesIO()
+        self.enterContext(patch.object(sys, "stdin", SimpleNamespace(buffer=self.feed)))
+        self.enterContext(patch.object(sys, "stdout", SimpleNamespace(buffer=self.output)))
 
-    def test_state_between_calls(self):
-        interpreter = Interpreter(maxmem=2)
-        interpreter.evaluate("Ko Kudah Ko")
-        interpreter.evaluate("Ko kudah")
-        self.assertEqual(list(interpreter.cells), [1, 2])
-        self.assertEqual(interpreter.cellptr, 0)
+    def test_fresh_cells_and_pointer_after_success(self):
+        self.rooster.evaluate("Ko Kukarek")
+        self.rooster.evaluate("Ko Kukarek")
+        self.rooster.evaluate("Kudah Ko")
+        self.rooster.evaluate("Kukarek")
+        with self.assertRaisesRegex(ValueError, "Cannot move left"):
+            self.rooster.evaluate("kudah")
+        self.assertEqual(self.output.getvalue(), b"\x01\x01\x00")
 
-    def test_custom_memory_limit(self):
-        interpreter = Interpreter(maxmem=1)
-        with self.assertRaisesRegex(ValueError, "Cannot move right"):
-            interpreter.evaluate("Kudah")
-        self.assertEqual(interpreter.cellptr, 0)
+    def test_syntax_error_prevents_io_and_releases_the_program(self):
+        with self.assertRaisesRegex(ValueError, "Unmatched Kud"):
+            self.rooster.evaluate("kukarek Kukarek Kud")
+        self.assertEqual(self.feed.tell(), 0)
+        self.assertEqual(self.output.getvalue(), b"")
+        self.rooster.evaluate("Kukarek")
+        self.assertEqual(self.output.getvalue(), b"\x00")
+
+    def test_fresh_cells_and_output_after_run_time_error(self):
+        with self.assertRaisesRegex(ValueError, "Cannot move left"):
+            self.rooster.evaluate("Ko Kukarek kudah")
+        self.assertEqual(self.output.getvalue(), b"\x01")
+        self.rooster.evaluate("Kukarek")
+        self.assertEqual(self.output.getvalue(), b"\x01\x00")
+
+    def test_keeps_buffered_input_and_output_in_order(self):
+        sys.stdin.buffer = BufferedReader(self.feed)
+        sys.stdout.buffer = BufferedWriter(self.output)
+        self.assertEqual(sys.stdin.buffer.peek(1), b"o")
+        sys.stdout.buffer.write(b"K")
+        self.rooster.evaluate("kukarek Kukarek")
+        self.assertEqual(self.output.getvalue(), b"Ko")
+
+    def test_failed_read_keeps_output_and_stops_before_next_crow(self):
+        self.feed.close()
+        with self.assertRaisesRegex(OSError, "Cannot read input"):
+            self.rooster.evaluate("Kukarek kukarek Kukarek")
+        self.assertEqual(self.output.getvalue(), b"\x00")
+
+    def test_would_block_is_not_the_end_of_input(self):
+        reader, writer = os.pipe()
+        with os.fdopen(reader, "rb") as feed:
+            sys.stdin.buffer = feed
+            with os.fdopen(writer, "wb"):
+                os.set_blocking(reader, False)
+                with self.assertRaisesRegex(OSError, "Cannot read input"):
+                    self.rooster.evaluate("Kukarek kukarek Kukarek")
+                self.assertEqual(self.output.getvalue(), b"\x00")
+            self.rooster.evaluate("kukarek Kukarek")
+            self.assertEqual(self.output.getvalue(), b"\x00\x00")
+
+    def test_failed_write_stops_before_reading_input(self):
+        self.output.close()
+        with self.assertRaisesRegex(OSError, "Cannot write output"):
+            self.rooster.evaluate("Kukarek kukarek")
+        self.assertEqual(self.feed.tell(), 0)
+
+    def test_short_write_stops_before_reading_input(self):
+        with patch.object(self.output, "write", return_value=0):
+            with self.assertRaisesRegex(OSError, "Cannot write output"):
+                self.rooster.evaluate("Kukarek kukarek")
+        self.assertEqual(self.feed.tell(), 0)
+
+    def test_non_zero_empty_loop_repeats_the_closing_call(self):
+        source = "Ko Kudkud Kukarek"
+        commands, jumps = parse(source)
+        steps = []
+
+        class TracedCommands(list):
+            def __getitem__(self, pc):
+                steps.append(pc)
+                if len(steps) == 5:
+                    raise StopIteration
+                return super().__getitem__(pc)
+
+        with patch("petooh.parse", return_value=(TracedCommands(commands), jumps)):
+            with self.assertRaises(StopIteration):
+                self.rooster.evaluate(source)
+        self.assertEqual(steps, [0, 1, 2, 2, 2])

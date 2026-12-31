@@ -1,10 +1,8 @@
-# PETOOH compiler for Windows x64
+# PETOOH compiler for Windows x64 🐓
 
 Use the Python version in [.python-version](.python-version) and the [FASM for Windows][fasm] release used by the [Windows compiler job](../.github/workflows/tests.yml).
 
-Keep the `INCLUDE` folder next to `FASM.EXE`.
-
-Add the directory containing `FASM.EXE` to `PATH` for the tests.
+Keep the `INCLUDE` folder next to `FASM.EXE` and add the FASM directory to `PATH` for the tests. The tests run the [shared programs](../tests/README.md) as real Windows executables.
 
 Run these commands from `win-compiler` in PowerShell.
 
@@ -20,12 +18,8 @@ You can also pass the FASM directory as the second argument.
 python petoohc.py ..\test.koko C:\Tools\FASM
 ```
 
-The compiler writes the EXE next to the source file after a successful build.
+The compiler checks the whole [UTF-8 program](../SPEC.md) before calling FASM. A successful build puts the EXE next to the source. If the build fails, the previous EXE stays in its nest. The example crows `PETOOH` without a newline.
 
-The example prints `PETOOH` without a newline and exits without waiting for input.
-
-The program starts in the middle of 65,535 cells.
-
-It exits with code 1 if the pointer leaves the tape or a write fails.
+Each chick starts at cell 0 on a fresh tape of 65,536 zero bytes. `kukarek` reads one byte from standard input and stores zero at the end of the feed. `Kukarek` writes one byte to standard output. The EXE exits with code 1 if it steps off the tape or a read or write fails. Bytes already written stay in the output.
 
 [fasm]: https://flatassembler.net/download.php

@@ -15,7 +15,6 @@ import (
 )
 
 const suite = "../../tests"
-const resultPattern = `((?:ok|syntax|runtime) (?:-|(?:[0-9A-F]{2})+))`
 
 var syntaxError = regexp.MustCompile(`^(invalid command|unexpected kud|unmatched Kud) at instruction [0-9]+\n$`)
 
@@ -42,7 +41,8 @@ func runCase(t *testing.T, cli, name, input string) string {
 			t.Fatalf("CLI failed: %v: %s", err, stderr.String())
 		case syntaxError.Match(stderr.Bytes()):
 			status = "syntax"
-		case stderr.String() == "cannot move left of the first cell\n":
+		case stderr.String() == "cannot move left of the first cell\n",
+			stderr.String() == "cannot move right of the last cell\n":
 			status = "runtime"
 		default:
 			t.Fatalf("Unexpected error: %s", stderr.String())
@@ -63,61 +63,56 @@ func TestConformance(t *testing.T) {
 		t.Fatalf("Build failed: %v: %s", err, output)
 	}
 
-	known := make(map[string]string)
-	deviations, err := os.ReadFile("../deviations.txt")
-	if err != nil && !errors.Is(err, os.ErrNotExist) {
-		t.Fatal(err)
-	}
-	deviation := regexp.MustCompile(`^([\w-]+(?:/[\w-]+)*) ` + resultPattern + "$")
-	for line := range strings.Lines(string(deviations)) {
-		row := deviation.FindStringSubmatch(strings.TrimRight(line, "\r\n"))
-		if row == nil || known[row[1]] != "" {
-			t.Fatalf("Invalid or duplicate deviation: %s", line)
+	t.Run("broken pipe", func(t *testing.T) {
+		reader, writer, err := os.Pipe()
+		if err != nil {
+			t.Fatal(err)
 		}
-		known[row[1]] = row[2]
-	}
+		defer writer.Close()
+		if err := reader.Close(); err != nil {
+			t.Fatal(err)
+		}
+
+		cmd := exec.CommandContext(t.Context(), cli, filepath.Join(suite, "tape/initial.koko"))
+		var stderr bytes.Buffer
+		cmd.Stdout, cmd.Stderr = writer, &stderr
+		failure, ok := errors.AsType[*exec.ExitError](cmd.Run())
+		if !ok || failure.ExitCode() != 1 || stderr.String() != "Cannot write output.\n" {
+			t.Fatalf("Broken pipe: got %v, %q", failure, stderr.String())
+		}
+	})
 
 	cases, err := os.ReadFile(filepath.Join(suite, "cases.txt"))
 	if err != nil {
 		t.Fatal(err)
 	}
 	seen := make(map[string]bool)
-	var conforms, differences, unexpected int
-	program := regexp.MustCompile(`^([\w-]+(?:/[\w-]+)*) (-|[\w-]+(?:/[\w-]+)*\.in) ` + resultPattern + "$")
+	var passed, completed int
+	const path = `[\w-]+(?:/[\w-]+)*`
+	program := regexp.MustCompile(`^(` + path + `) (-|` + path + `\.in) ((?:ok|syntax|runtime) (?:-|(?:[0-9A-F]{2})+))(?:\r?\n)?$`)
 	for line := range strings.Lines(string(cases)) {
-		row := program.FindStringSubmatch(strings.TrimRight(line, "\r\n"))
+		row := program.FindStringSubmatch(line)
 		if row == nil || seen[row[1]] {
 			t.Fatalf("Invalid or duplicate case: %s", line)
 		}
-		name, input, standard := row[1], row[2], row[3]
+		name, input, expected := row[1], row[2], row[3]
 		seen[name] = true
-		expected, differs := known[name]
-		if expected == standard {
-			t.Fatalf("Remove stale deviation: %s", name)
-		}
-		if !differs {
-			expected = standard
-		}
-		delete(known, name)
 		t.Run(name, func(t *testing.T) {
 			actual := runCase(t, cli, name, input)
+			completed++
 			t.Logf("%s: expected %s, got %s", name, expected, actual)
-			switch {
-			case actual != expected:
-				unexpected++
+			if actual != expected {
 				t.Fail()
-			case differs:
-				differences++
-			default:
-				conforms++
+			} else {
+				passed++
 			}
 		})
 	}
-	if len(seen) == 0 || len(known) != 0 {
-		t.Fatalf("Empty suite or unknown deviations: %v", known)
+	if len(seen) == 0 {
+		t.Fatal("Empty PETOOH test suite")
 	}
-	if file := os.Getenv("PETOOH_REPORT"); file != "" {
-		counts := fmt.Sprintf("%d %d 0 %d\n", conforms, differences, unexpected)
+	if file := os.Getenv("PETOOH_REPORT"); file != "" && completed == len(seen) {
+		counts := fmt.Sprintf("%d %d\n", passed, completed)
 		if err := os.WriteFile(file, []byte(counts), 0o600); err != nil {
 			t.Fatal(err)
 		}

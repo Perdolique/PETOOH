@@ -37,6 +37,14 @@ jobs:
               "Java", "JavaScript", "LLVM-compiler", "Perl", "PHP", "Python", "Ruby",
               "Rust", "Scala", "win-compiler",
           }
+          tree = subprocess.check_output(["git", "ls-tree", "-d", "--name-only", "-z", "HEAD"])
+          folders = {os.fsdecode(name) for name in tree.split(b"\0") if name}
+          birds = folders - {".github", "examples", "tests"}
+          if birds - projects:
+              raise SystemExit(f"Add tests and a CI job for each new bird or list its folder as shared: {sorted(birds - projects)}")
+          if projects - birds:
+              raise SystemExit(f"Missing implementation folders: {sorted(projects - birds)}")
+
           revision = os.environ["BASE"] + "..." + os.environ["HEAD_SHA"]
           diff = subprocess.check_output(["git", "diff", "--name-only", "--no-renames", "-z", revision])
           selected = set()
@@ -56,11 +64,14 @@ jobs:
                       selected.add(project)
                   if path == "JavaScript/.node-version":
                       selected.add("ABAP")
+                  if path == "Haskell/test/echo.koko":
+                      selected.add("JavaScript")
 
-          cases = Path("tests/cases.txt")
-          count = sum(bool(line.strip()) for line in cases.read_bytes().splitlines()) if cases.is_file() else 0
+          cases = Path("tests/cases.txt").read_bytes().splitlines()
+          if not cases or not all(cases):
+              raise SystemExit("The flock needs a non-empty test suite with one case per line.")
           with open(os.environ["GITHUB_OUTPUT"], "a") as out:
-              print(f"cases={count}", file=out)
+              print(f"cases={len(cases)}", file=out)
               print("projects=" + json.dumps(sorted(selected)), file=out)
 
   abap:
@@ -103,8 +114,8 @@ jobs:
           path = Path(os.environ["PETOOH_REPORT"])
           if path.is_file():
               with path.open("rb") as report:
-                  data = report.read(46)
-              match = re.fullmatch(rb"([0-9]{1,10}(?: [0-9]{1,10}){3})(?:\r?\n)?", data)
+                  data = report.read(24)
+              match = re.fullmatch(rb"([0-9]{1,10} [0-9]{1,10})(?:\r?\n)?", data)
               counts = match[1].decode() if match else "invalid"
               with open(os.environ["GITHUB_OUTPUT"], "a") as out:
                   print("counts=" + counts, file=out)
@@ -466,10 +477,13 @@ jobs:
       - rust
       - scala
       - win-compiler
-    if: ${{ !cancelled() && needs.changes.result == 'success' && needs.changes.outputs.projects != '[]' }}
+    if: always()
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
+      - name: Stop if the run was cancelled
+        if: cancelled()
+        run: exit 1
       - name: Compare the flock
         shell: python
         env:
@@ -480,41 +494,42 @@ jobs:
           import re
 
           jobs = json.loads(os.environ["JOBS"])
+          if jobs["changes"]["result"] != "success":
+              raise SystemExit("Could not select the birds to test. Check the changes job.")
           selection = jobs["changes"]["outputs"]
           total = int(selection["cases"])
+          projects = json.loads(selection["projects"])
+          if total < 1 or not isinstance(projects, list):
+              raise SystemExit("Invalid test selection.")
           ids = {"CSharpWithDebug": "csharp-with-debug", "F#": "fsharp"}
 
-          def check(project, report):
-              if not report:
-                  return None, "missing counts"
-              if not re.fullmatch(r"[0-9]{1,10}( [0-9]{1,10}){3}", report):
-                  return None, "invalid counts"
-              counts = list(map(int, report.split()))
-              if total == 0:
-                  return None, "missing or empty test suite"
-              if sum(counts) != total:
-                  return None, f"expected {total} cases, got {sum(counts)}"
-              if project != "ABAP" and counts[2]:
-                  return None, "incomplete checks"
-              return counts, None
+          def result(job):
+              status = job.get("result", "missing")
+              report = job.get("outputs", {}).get("counts", "")
+              if not re.fullmatch(r"[0-9]{1,10} [0-9]{1,10}", report):
+                  reason = "invalid report" if report else "missing report"
+                  return "—", reason if status == "success" else f"{status}, {reason}"
+              passed, checked = map(int, report.split())
+              if checked != total or passed > checked:
+                  return "—", f"invalid counts ({passed}/{checked}, expected {total} tests)"
+              if status == "success" and passed != total:
+                  status = "failed tests"
+              return f"{passed}/{total}", status
 
           failed = False
           with open(os.environ["GITHUB_STEP_SUMMARY"], "a", encoding="utf-8") as out:
               print("## PETOOH conformance 🐓\n", file=out)
-              print("| Implementation | Conforms | Known deviations | Not tested | Unexpected |", file=out)
-              print("| --- | ---: | ---: | ---: | ---: |", file=out)
-              for project in json.loads(selection["projects"]):
-                  job = jobs.get(ids.get(project, project.lower()), {})
-                  status = job.get("result", "missing")
-                  label = project if status == "success" else f"{project} ({status})"
-                  outputs = job.get("outputs") or {}
-                  counts, reason = check(project, outputs.get("counts"))
-                  if reason:
-                      print(f"| {label} — No report ({reason}) | — | — | — | — |", file=out)
-                      failed = True
-                  else:
-                      print(f"| {label} | " + " | ".join(map(str, counts)) + " |", file=out)
-                      failed = failed or status != "success" or counts[3] != 0
+              if not projects:
+                  print("No changes affect the flock.", file=out)
+                  raise SystemExit(0)
+              print("| Implementation | Passed | Status |", file=out)
+              print("| --- | ---: | --- |", file=out)
+              for project in projects:
+                  score, status = result(jobs.get(ids.get(project, project.lower()), {}))
+                  failed |= status != "success"
+                  print(f"| {project} | {score} | {status} |", file=out)
+              if "ABAP" in projects:
+                  print("\nABAP checks the translated interpreter class. SAP GUI was not tested.", file=out)
 
           if failed:
-              raise SystemExit("Check the conformance table for failed jobs, missing reports or unexpected results.")
+              raise SystemExit("Check the conformance table for failed jobs or incomplete results.")

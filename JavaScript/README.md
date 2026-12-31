@@ -1,15 +1,18 @@
-# PETOOH in JavaScript
+# PETOOH in JavaScript 🐓
 
-Use the Node.js version in [.node-version](.node-version). Run the commands below from the `JavaScript` directory. No packages are required.
+Use the [flock's Node.js version](.node-version). Run these commands from the `JavaScript` directory in a POSIX shell. No packages are required.
 
 ## Run and test
 
 ```sh
 node cli.js ../test.koko
+printf A | node cli.js ../Haskell/test/echo.koko
 node --test
 ```
 
-The example prints `PETOOH`. Errors go to stderr with exit code 1.
+The rooster signs his name with six bytes, `PETOOH`. The [echo chick](../Haskell/test/echo.koko) reads one byte from standard input and writes `A`. Neither bird adds a line feed. Each `kukarek` at the end of input stores zero.
+
+The CLI checks the whole [program](../SPEC.md) before the chick gets any feed. Errors go to standard error with exit code 1. Bytes already written to standard output stay there.
 
 ## Use as an ES module
 
@@ -18,16 +21,20 @@ Import the interpreter in Node.js or a browser module.
 ```js
 import Petooh from './petooh.js';
 
-const petooh = new Petooh({ cleanBrain: true });
-petooh.listen(null, 'Ko'.repeat(65));
-petooh.listen(null, 'Kukarek');
-console.log(petooh.told()); // A
+const chick = new Petooh();
+chick.listen(null, 'kuka');
+chick.listen(null, 'rek Kukarek');
+const echo = chick.told(Uint8Array.of(0xff)); // Uint8Array [255]
+
+chick.listen(null, 'Ko Kukarek kudah');
+try {
+    chick.told();
+} catch (error) {
+    console.log(error.output); // Uint8Array [1]
+    console.error(error.message); // Cannot move left of the first cell
+}
 ```
 
-`listen(error, chunk)` accepts parts of a program or rethrows the input error.
+`listen(error, chunk)` joins text chunks into one program. A call can span chunks. A source error discards the chunks and rethrows the original error.
 
-Commands can span chunks. Call `told()` to run the buffered code.
-
-By default, memory and output persist until you call `cleanBrain()`.
-
-Set `cleanBrain: true` to reset after each `told()` call, even on errors.
+`told(input)` takes a `Uint8Array` of feed and returns a `Uint8Array` of output. Omit the input for an empty feed. Each run starts at cell 0 with 65,536 empty nests. It consumes the program even if it fails. A syntax error leaves `error.output` empty. A run-time error keeps the bytes the chick has already crowed in `error.output`.

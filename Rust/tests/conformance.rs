@@ -1,4 +1,4 @@
-use std::collections::{HashMap, HashSet};
+use std::collections::HashSet;
 use std::fmt::Write;
 use std::fs::{self, File};
 use std::io::{self, Read};
@@ -44,17 +44,14 @@ fn run_case(suite: &Path, name: &str, input: &str) -> String {
     let exit = child.wait().unwrap();
     let output = out.join().unwrap();
     let error = err.join().unwrap();
-    let status = match (exit.code(), error.trim()) {
+    let status = match (exit.code(), error.as_str()) {
         (Some(0), "") => "ok",
-        (Some(1), "Error: cannot move left of the first cell") => "runtime",
-        (Some(1), message)
-            if message.starts_with("Error: invalid command at instruction ")
-                || message.starts_with("Error: unmatched Kud at instruction ")
-                || message == "Error: unexpected kud"
-                || message == "Error: stream did not contain valid UTF-8" =>
-        {
-            "syntax"
-        }
+        (
+            Some(1),
+            "Error: cannot move left of the first cell\n"
+            | "Error: cannot move right of the last cell\n",
+        ) => "runtime",
+        (Some(1), message) if syntax_error(message) => "syntax",
         _ => panic!("{name} failed ({exit}): {error}"),
     };
     let mut result = format!("{status} ");
@@ -67,6 +64,21 @@ fn run_case(suite: &Path, name: &str, input: &str) -> String {
     result
 }
 
+fn syntax_error(message: &str) -> bool {
+    let Some(line) = message.strip_suffix('\n') else {
+        return false;
+    };
+    match line.split_once(" at instruction ") {
+        Some(("Error: invalid command" | "Error: unmatched Kud", index)) => {
+            index.parse::<usize>().is_ok_and(|n| n > 0)
+        }
+        _ => matches!(
+            line,
+            "Error: unexpected kud" | "Error: stream did not contain valid UTF-8"
+        ),
+    }
+}
+
 fn valid_name(name: &str) -> bool {
     name.split('/').all(|part| {
         !part.is_empty()
@@ -76,15 +88,19 @@ fn valid_name(name: &str) -> bool {
     })
 }
 
-fn fields<const N: usize>(line: &str) -> [&str; N] {
-    let row: [&str; N] = line
+fn fields(line: &str) -> [&str; 4] {
+    let row: [&str; 4] = line
         .split(' ')
         .collect::<Vec<_>>()
         .try_into()
         .expect("bad row");
-    assert!(valid_name(row[0]), "{line}");
-    assert!(matches!(row[N - 2], "ok" | "syntax" | "runtime"), "{line}");
-    let hex = row[N - 1];
+    let [name, input, status, hex] = row;
+    assert!(valid_name(name), "{line}");
+    assert!(
+        input == "-" || input.strip_suffix(".in").is_some_and(valid_name),
+        "{line}"
+    );
+    assert!(matches!(status, "ok" | "syntax" | "runtime"), "{line}");
     assert!(
         hex == "-"
             || (!hex.is_empty()
@@ -101,46 +117,22 @@ fn fields<const N: usize>(line: &str) -> [&str; N] {
 fn shared_programs() {
     let suite = Path::new("../tests");
     let cases = fs::read_to_string(suite.join("cases.txt")).unwrap();
-    let mut known = HashMap::new();
-    if Path::new("deviations.txt").try_exists().unwrap() {
-        for line in fs::read_to_string("deviations.txt").unwrap().lines() {
-            let [name, status, output] = fields(line);
-            let old = known.insert(name.to_owned(), format!("{status} {output}"));
-            assert!(old.is_none(), "Duplicate deviation: {name}");
-        }
-    }
-
     let mut seen = HashSet::new();
-    let (mut conforms, mut differences, mut unexpected) = (0, 0, 0);
+    let mut passed = 0;
     for line in cases.lines() {
         let [name, input, status, output] = fields(line);
-        assert!(
-            input == "-" || input.strip_suffix(".in").is_some_and(valid_name),
-            "{line}"
-        );
         assert!(seen.insert(name), "Duplicate case: {name}");
-        let standard = format!("{status} {output}");
-        let deviation = known.remove(name);
-        assert_ne!(
-            deviation.as_ref(),
-            Some(&standard),
-            "Remove stale deviation: {name}"
-        );
-        let expected = deviation.as_ref().unwrap_or(&standard);
+        let expected = format!("{status} {output}");
         let actual = run_case(suite, name, input);
         println!("{name}: expected {expected}, got {actual}");
-        if &actual != expected {
-            unexpected += 1;
-        } else if deviation.is_some() {
-            differences += 1;
-        } else {
-            conforms += 1;
+        if actual == expected {
+            passed += 1;
         }
     }
-    assert!(!seen.is_empty(), "Empty PETOOH test suite");
-    assert!(known.is_empty(), "Unknown deviations: {known:?}");
+    let total = seen.len();
+    assert!(total > 0, "Empty PETOOH test suite");
     if let Some(report) = std::env::var_os("PETOOH_REPORT") {
-        fs::write(report, format!("{conforms} {differences} 0 {unexpected}\n")).unwrap();
+        fs::write(report, format!("{passed} {total}\n")).unwrap();
     }
-    assert_eq!(unexpected, 0, "Unexpected PETOOH results");
+    assert_eq!(passed, total, "Unexpected PETOOH results");
 }

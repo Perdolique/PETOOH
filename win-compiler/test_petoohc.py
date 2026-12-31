@@ -1,8 +1,10 @@
+import ctypes
 import os
 import re
 import shutil
 import subprocess
 import sys
+import time
 import unittest
 from pathlib import Path
 from tempfile import TemporaryDirectory
@@ -20,10 +22,13 @@ class CompilerTests(unittest.TestCase):
         self.source = self.directory / "my program.koko"
         self.exe = self.source.with_suffix(".exe")
 
-    def invoke_compiler(self, *args: Path | str) -> subprocess.CompletedProcess[bytes]:
+    def invoke_compiler(
+        self, *args: Path | str, stdin=None
+    ) -> subprocess.CompletedProcess[bytes]:
         return subprocess.run(
             [sys.executable, "-W", "error", COMPILER, *args],
             cwd=self.directory,
+            stdin=stdin,
             capture_output=True,
             check=False,
             timeout=30,
@@ -68,7 +73,7 @@ class CompilerTests(unittest.TestCase):
             compiler = self.invoke_compiler(program)
             self.assertEqual(compiler.stdout, b"")
             if compiler.returncode == 1 and re.fullmatch(
-                rb"(Invalid command|Unexpected kud|Unmatched Kud) at instruction \d+",
+                rb"Invalid UTF-8|(Invalid command|Unexpected kud|Unmatched Kud) at instruction \d+",
                 compiler.stderr.strip(),
             ):
                 self.assertFalse(program.with_suffix(".exe").exists())
@@ -88,47 +93,30 @@ class CompilerTests(unittest.TestCase):
 
     def test_shared_programs(self):
         suite = Path(__file__).resolve().parents[1] / "tests"
+        path = r"[\w-]+(?:/[\w-]+)*"
         result = r"((?:ok|syntax|runtime) (?:-|(?:[0-9A-F]{2})+))"
-        known = {}
-        deviations = Path(__file__).with_name("deviations.txt")
-        if deviations.exists():
-            for line in deviations.read_text("ascii").splitlines():
-                match = re.fullmatch(r"([\w-]+(?:/[\w-]+)*) " + result, line)
-                self.assertIsNotNone(match, line)
-                name, value = match.groups()
-                self.assertNotIn(name, known)
-                known[name] = value
-
+        row = re.compile(rf"({path}) (-|{path}\.in) {result}")
+        cases = (suite / "cases.txt").read_bytes().decode("ascii").removesuffix("\n")
+        self.assertTrue(cases, "Empty PETOOH test suite")
         seen = set()
-        conforms = differences = unexpected = 0
-        for line in (suite / "cases.txt").read_text("ascii").splitlines():
-            match = re.fullmatch(r"([\w-]+(?:/[\w-]+)*) (-|[\w-]+(?:/[\w-]+)*\.in) " + result, line)
+        passed = completed = 0
+        for line in cases.split("\n"):
+            match = row.fullmatch(line)
             self.assertIsNotNone(match, line)
-            name, data, standard = match.groups()
+            name, data, expected = match.groups()
             self.assertNotIn(name, seen)
             seen.add(name)
-            deviation = known.pop(name, None)
-            self.assertNotEqual(deviation, standard, f"Remove stale deviation: {name}")
-            expected = deviation or standard
             with self.subTest(program=name):
                 stdin = b"" if data == "-" else (suite / data).read_bytes()
                 actual = self.run_case(suite / f"{name}.koko", stdin)
                 print(f"{name}: expected {expected}, got {actual}")
-                if actual != expected:
-                    unexpected += 1
-                elif deviation:
-                    differences += 1
-                else:
-                    conforms += 1
+                completed += 1
                 self.assertEqual(actual, expected)
+                passed += 1
 
-        self.assertTrue(seen, "Empty PETOOH test suite")
-        self.assertFalse(known, f"Unknown deviations: {list(known)}")
         report = os.environ.get("PETOOH_REPORT")
-        if report and conforms + differences + unexpected == len(seen):
-            Path(report).write_text(
-                f"{conforms} {differences} 0 {unexpected}\n", encoding="ascii"
-            )
+        if report and completed == len(seen):
+            Path(report).write_text(f"{passed} {completed}\n", encoding="ascii")
 
     def test_repository_example(self):
         shutil.copyfile(EXAMPLE, self.source)
@@ -146,26 +134,50 @@ class CompilerTests(unittest.TestCase):
         self.compile(self.source, Path(fasm).parent)
         self.run_exe(b"\x01")
 
-    def test_empty_program(self):
-        self.check_program("", b"")
+    def test_syntax_error_preserves_input_and_previous_exe(self):
+        self.check_program("Ko Kukarek", b"\x01")
+        image = self.exe.read_bytes()
+        self.source.write_bytes(b"kukarek Kukarek Kud")
+        with self.source.open("rb") as feed:
+            result = self.invoke_compiler(self.source, stdin=feed)
+            self.assertEqual(feed.tell(), 0)
+        self.assertEqual(result.returncode, 1)
+        self.assertEqual(result.stdout, b"")
+        self.assertIn(b"Unmatched Kud", result.stderr)
+        self.assertEqual(self.exe.read_bytes(), image)
 
-    def test_separators_and_memory_on_both_sides(self):
-        self.check_program(
-            "Ko Kud-ah\nKukarek kudah kudah Kukarek Ko Ko Kukarek Kudah Kukarek",
-            b"\0\0\2\1",
-        )
-
-    def test_all_bytes_including_percent_and_newline(self):
-        self.check_program("KukarekKo" * 256, bytes(range(256)))
-
-    def test_write_failure(self):
-        self.source.write_bytes(b"Kukarek")
+    def test_read_failure_preserves_output(self):
+        self.source.write_bytes(b"Kukarek kukarek Kukarek")
         self.compile(self.source)
-        with self.source.open("rb") as read_only:
+        with (self.directory / "feed").open("wb") as write_only:
             result = subprocess.run(
-                [self.exe], stdout=read_only, check=False, timeout=5
+                [self.exe], stdin=write_only, capture_output=True, timeout=5
             )
         self.assertEqual(result.returncode, 1)
+        self.assertEqual(result.stdout, b"\0")
+
+    def test_write_failure_stops_before_read(self):
+        self.source.write_bytes(b"Kukarek kukarek")
+        self.compile(self.source)
+        with self.source.open("rb") as read_only, self.source.open("rb") as feed:
+            result = subprocess.run(
+                [self.exe], stdin=feed, stdout=read_only, timeout=5
+            )
+            self.assertEqual(feed.tell(), 0)
+        self.assertEqual(result.returncode, 1)
+
+    def test_file_input_and_repeated_eof(self):
+        self.source.write_bytes(b"kukarek Kukarek " * 258)
+        self.compile(self.source)
+        feed = self.directory / "feed"
+        feed.write_bytes(bytes(range(256)))
+        with feed.open("rb") as stdin:
+            result = subprocess.run([self.exe], stdin=stdin, capture_output=True, timeout=5)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(result.stdout, bytes(range(256)) + b"\0\0")
+
+    def test_long_walk_stops_before_turning_back(self):
+        self.check_program("Kudah" * 65535 + "Ko Kukarek Kudah kudah Kukarek", b"\x01", 1)
 
     def test_large_runs_and_wraparound(self):
         self.check_program("kO" * 513 + "Kukarek" + "Ko" * 257 + "Kukarek", b"\xff\0")
@@ -183,11 +195,34 @@ class CompilerTests(unittest.TestCase):
     def test_skip_empty_and_nested_loops(self):
         self.check_program("Kudkud Kud Ko Kud Ko kud Kukarek kud Ko Kukarek", b"\x01")
 
-    def test_left_boundary(self):
-        self.check_program("kudah" * 32767 + "Ko Kukarek kudah", b"\x01", 1)
+    def test_nonzero_empty_loop_keeps_running(self):
+        self.source.write_bytes(b"Ko Kukarek Kudkud Kukarek")
+        self.compile(self.source)
+        output = self.directory / "crow"
+        with output.open("wb") as stdout, subprocess.Popen([self.exe], stdout=stdout) as chick:
+            try:
+                deadline = time.monotonic() + 5
+                while output.stat().st_size == 0:
+                    self.assertIsNone(chick.poll())
+                    self.assertLess(time.monotonic(), deadline)
+                    time.sleep(0.01)
+                before = self.user_time(chick)
+                while self.user_time(chick) == before:
+                    self.assertIsNone(chick.poll())
+                    self.assertLess(time.monotonic(), deadline)
+                    time.sleep(0.01)
+                self.assertIsNone(chick.poll())
+            finally:
+                chick.kill()
+        self.assertEqual(output.read_bytes(), b"\x01")
 
-    def test_right_boundary(self):
-        self.check_program("Kudah" * 32767 + "Ko Kukarek Kudah", b"\x01", 1)
+    def user_time(self, process):
+        times = [ctypes.c_ulonglong() for _ in range(4)]
+        if not ctypes.windll.kernel32.GetProcessTimes(
+            ctypes.c_void_p(int(process._handle)), *(ctypes.byref(t) for t in times)
+        ):
+            raise ctypes.WinError()
+        return times[3].value
 
     def test_unmatched_start(self):
         self.check_invalid("Kukarek KudKo", "Unmatched Kud at instruction 2")

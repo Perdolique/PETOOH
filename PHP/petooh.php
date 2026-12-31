@@ -4,19 +4,30 @@ declare(strict_types=1);
 
 final class Interpreter
 {
-    private const string COMMAND = '/Kudah|kudah|Kukarek|Ko|kO|Kud|kud/A';
+    private const string COMMAND = '/Kudah|kudah|Kukarek|kukarek|Ko|kO|Kud|kud/A';
+    private const int TAPE_SIZE = 65_536;
 
-    private function parse(string $source): array
-    {
-        $code = preg_replace('/[^adehkKoOru]+/', '', $source);
-        $commands = [];
+    private array $commands = [];
+    private array $jumps = [];
+    private string $tape;
+    private int $pointer = 0;
+    private int $pc = 0;
+
+    public function __construct(
+        string $source,
+        private readonly mixed $input = STDIN,
+        private readonly mixed $output = STDOUT,
+    ) {
         $openings = [];
-        $jumps = [];
-        $offset = 0;
+        $offset = str_starts_with($source, "\xEF\xBB\xBF") ? 3 : 0;
 
-        while ($offset < strlen($code)) {
-            $index = count($commands);
-            if (!preg_match(self::COMMAND, $code, $match, offset: $offset)) {
+        while ($offset < strlen($source)) {
+            $offset += strspn($source, " \t\r\n-", $offset);
+            if ($offset === strlen($source)) {
+                break;
+            }
+            $index = count($this->commands);
+            if (!preg_match(self::COMMAND, $source, $match, offset: $offset)) {
                 throw new InvalidArgumentException('Invalid command at instruction ' . ($index + 1));
             }
 
@@ -28,59 +39,88 @@ final class Interpreter
                 if ($start === null) {
                     throw new InvalidArgumentException('Unexpected kud at instruction ' . ($index + 1));
                 }
-                $jumps[$start] = $index;
-                $jumps[$index] = $start;
+                $this->jumps[$start] = $index;
+                $this->jumps[$index] = $start;
             }
-            $commands[] = $command;
+            $this->commands[] = $command;
             $offset += strlen($command);
         }
 
         if ($openings !== []) {
             throw new InvalidArgumentException('Unmatched Kud at instruction ' . (array_last($openings) + 1));
         }
-        return [$commands, $jumps];
+        $this->tape = str_repeat("\0", self::TAPE_SIZE);
     }
 
-    public function evaluate(string $code): void
+    public function step(): ?string
     {
-        [$commands, $jumps] = $this->parse($code);
-        $cells = [0];
-        $pointer = 0;
+        $command = $this->commands[$this->pc] ?? null;
+        if ($command === null) {
+            return null;
+        }
 
-        for ($pc = 0; $pc < count($commands); ++$pc) {
-            switch ($commands[$pc]) {
-                case 'Ko':
-                    $cells[$pointer] = ($cells[$pointer] + 1) & 0xff;
-                    break;
-                case 'kO':
-                    $cells[$pointer] = ($cells[$pointer] - 1) & 0xff;
-                    break;
-                case 'Kudah':
-                    ++$pointer;
-                    $cells[$pointer] ??= 0;
-                    break;
-                case 'kudah':
-                    if ($pointer === 0) {
-                        throw new OutOfBoundsException('Cannot move left of the first cell');
-                    }
-                    --$pointer;
-                    break;
-                case 'Kukarek':
-                    echo chr($cells[$pointer]);
-                    break;
-                case 'Kud':
-                    if ($cells[$pointer] === 0) {
-                        $pc = $jumps[$pc];
-                    }
-                    break;
-                case 'kud':
-                    if ($cells[$pointer] !== 0) {
-                        $pc = $jumps[$pc];
-                    }
-                    break;
-            }
+        $pointer = $this->pointer;
+        switch ($command) {
+            case 'Ko':
+                $this->tape[$pointer] = chr((ord($this->tape[$pointer]) + 1) & 0xff);
+                break;
+            case 'kO':
+                $this->tape[$pointer] = chr((ord($this->tape[$pointer]) - 1) & 0xff);
+                break;
+            case 'Kudah':
+                if ($pointer === self::TAPE_SIZE - 1) {
+                    throw new OutOfBoundsException('Cannot move right of the last cell');
+                }
+                ++$this->pointer;
+                break;
+            case 'kudah':
+                if ($pointer === 0) {
+                    throw new OutOfBoundsException('Cannot move left of the first cell');
+                }
+                --$this->pointer;
+                break;
+            case 'Kukarek':
+                if (@fwrite($this->output, $this->tape[$pointer]) !== 1 || !@fflush($this->output)) {
+                    throw new RuntimeException('Cannot write output');
+                }
+                break;
+            case 'kukarek':
+                $byte = $this->input === null ? '' : readBytes($this->input, 1, 'Cannot read input');
+                $this->tape[$pointer] = $byte === '' ? "\0" : $byte;
+                break;
+            case 'Kud':
+                if ($this->tape[$pointer] === "\0") {
+                    $this->pc = $this->jumps[$this->pc];
+                }
+                break;
+            case 'kud':
+                if ($this->tape[$pointer] !== "\0") {
+                    $this->pc = $this->jumps[$this->pc];
+                }
+                break;
+        }
+        ++$this->pc;
+        return $command;
+    }
+
+    public function run(): void
+    {
+        while ($this->step() !== null) {
         }
     }
+}
+
+function readBytes(mixed $stream, int $length, string $failure): string
+{
+    $bytes = @fread($stream, $length);
+    if ($bytes === false || ($bytes === '' && !feof($stream))) {
+        throw new RuntimeException($failure);
+    }
+    return $bytes;
+}
+
+if (realpath($_SERVER['SCRIPT_FILENAME']) !== __FILE__) {
+    return;
 }
 
 if ($argc !== 2 || $argv[1] === '') {
@@ -88,16 +128,20 @@ if ($argc !== 2 || $argv[1] === '') {
     exit(1);
 }
 
-$path = $argv[1];
-$source = is_dir($path) ? false : @file_get_contents($path);
-if ($source === false) {
-    fwrite(STDERR, "Cannot read file: $path\n");
-    exit(1);
-}
-
 try {
-    (new Interpreter())->evaluate($source);
-} catch (InvalidArgumentException | OutOfBoundsException $error) {
+    $path = $argv[1];
+    $file = is_dir($path) ? false : @fopen($path, 'rb');
+    if ($file === false) {
+        throw new RuntimeException("Cannot read file: $path");
+    }
+    $source = '';
+    while (($chunk = readBytes($file, 8192, "Cannot read file: $path")) !== '') {
+        $source .= $chunk;
+    }
+    fclose($file);
+    $interpreter = new Interpreter($source, $path === 'php://stdin' ? null : STDIN);
+    $interpreter->run();
+} catch (InvalidArgumentException | RuntimeException $error) {
     fwrite(STDERR, $error->getMessage() . "\n");
     exit(1);
 }

@@ -1,21 +1,23 @@
 import re
 import sys
 
-COMMAND = re.compile(r"Kudah|kudah|Kukarek|Ko|kO|Kud|kud")
+TOKEN = re.compile(r"(?P<gap>[ \t\r\n-]+)|Kudah|kudah|Kukarek|kukarek|Ko|kO|Kud|kud")
 
 
 def parse(code: str) -> tuple[list[str], dict[int, int]]:
-    code = re.sub(r"[^adehkKoOru]+", "", code)
     commands = []
     openings = []
     jumps = {}
-    offset = 0
+    offset = 1 if code.startswith("\ufeff") else 0
 
     while offset < len(code):
         index = len(commands)
-        token = COMMAND.prefixmatch(code, offset)
+        token = TOKEN.prefixmatch(code, offset)
         if token is None:
             raise ValueError(f"Invalid command at instruction {index + 1}")
+        offset = token.end()
+        if token.lastgroup == "gap":
+            continue
 
         command = token[0]
         if command == "Kud":
@@ -28,23 +30,38 @@ def parse(code: str) -> tuple[list[str], dict[int, int]]:
             jumps[index] = start
 
         commands.append(command)
-        offset = token.end()
 
     if openings:
         raise ValueError(f"Unmatched Kud at instruction {openings[-1] + 1}")
     return commands, jumps
 
 
+def read_byte() -> int:
+    try:
+        data = sys.stdin.buffer.read(1)
+    except (AttributeError, OSError, ValueError) as error:
+        raise OSError("Cannot read input") from error
+    if data is None:
+        raise OSError("Cannot read input")
+    return data[0] if data else 0
+
+
+def write_byte(value: int) -> None:
+    try:
+        output = sys.stdout.buffer
+        output.flush()
+        # A buffered write could be retried on exit after a failed flush.
+        written = getattr(output, "raw", output).write(bytes([value]))
+    except (AttributeError, OSError, ValueError) as error:
+        raise OSError("Cannot write output") from error
+    if written != 1:
+        raise OSError("Cannot write output")
+
+
 class Interpreter:
-    MAX_MEM = 65_535
-
-    def __init__(self, maxmem: int = MAX_MEM) -> None:
-        if maxmem < 1:
-            raise ValueError("At least one cell is required")
-        self.cells = bytearray(maxmem)
-        self.cellptr = 0
-
     def evaluate(self, code: str) -> None:
+        self.cells = bytearray(65_536)
+        self.cellptr = 0
         commands, jumps = parse(code)
         pc = 0
         while pc < len(commands):
@@ -64,7 +81,9 @@ class Interpreter:
                         raise ValueError("Cannot move left of the first cell")
                     self.cellptr -= 1
                 case "Kukarek":
-                    sys.stdout.buffer.write(bytes([value]))
+                    write_byte(value)
+                case "kukarek":
+                    self.cells[pointer] = read_byte()
                 case "Kud" if value == 0:
                     pc = jumps[pc]
                 case "kud" if value != 0:
@@ -79,15 +98,18 @@ def main() -> int:
 
     path = sys.argv[1]
     try:
-        with open(path, encoding="ascii", errors="ignore") as source:
+        with open(path, encoding="utf-8", newline="") as source:
             code = source.read()
+    except UnicodeDecodeError:
+        print("Invalid UTF-8 source", file=sys.stderr)
+        return 1
     except OSError:
         print(f"Cannot read file: {path}", file=sys.stderr)
         return 1
 
     try:
         Interpreter().evaluate(code)
-    except ValueError as error:
+    except (ValueError, OSError) as error:
         print(error, file=sys.stderr)
         return 1
     return 0

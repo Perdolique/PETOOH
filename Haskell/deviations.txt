@@ -1,4 +1,0 @@
-source/bom syntax -
-syntax/vertical-tab ok 01
-io/eof runtime -
-io/repeated-eof runtime 4B

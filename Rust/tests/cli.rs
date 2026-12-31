@@ -29,6 +29,36 @@ fn runs_repository_example() {
     assert_output(run("../test.koko"), b"PETOOH");
 }
 
+#[cfg(unix)]
+#[test]
+fn rejects_write_only_input() {
+    let output = Command::new(env!("CARGO_BIN_EXE_koko"))
+        .arg("../tests/io/echo.koko")
+        .stdin(
+            std::fs::File::options()
+                .write(true)
+                .open("/dev/null")
+                .unwrap(),
+        )
+        .output()
+        .unwrap();
+    assert_eq!(output.status.code(), Some(1), "{output:?}");
+    assert!(output.stdout.is_empty());
+    assert!(output.stderr.starts_with(b"Error: "));
+}
+
+#[cfg(unix)]
+#[test]
+fn rejects_read_only_output() {
+    let output = Command::new(env!("CARGO_BIN_EXE_koko"))
+        .arg("../tests/tape/initial.koko")
+        .stdout(std::fs::File::open("/dev/null").unwrap())
+        .output()
+        .unwrap();
+    assert_eq!(output.status.code(), Some(1), "{output:?}");
+    assert!(output.stderr.starts_with(b"Error: "));
+}
+
 #[test]
 fn rejects_missing_and_extra_arguments() {
     for args in [vec![], vec!["../test.koko", "extra"]] {
@@ -57,7 +87,7 @@ fn repeats_inner_loops() {
 }
 
 #[test]
-fn skips_nested_loops_and_grows_memory() {
+fn skips_nested_loops_and_moves_right() {
     let source = format!(
         "{} Ko {} {} {} Kukarek",
         "Kud".repeat(32),
@@ -71,7 +101,7 @@ fn skips_nested_loops_and_grows_memory() {
 #[test]
 fn wraps_cells_as_bytes() {
     let source = format!("kO Kukarek Kud Ko kud {} Kukarek", "Ko".repeat(321));
-    assert_output(run_source("bytes", &source), "ÿA".as_bytes());
+    assert_output(run_source("bytes", &source), b"\xffA");
 }
 
 #[test]

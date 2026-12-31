@@ -20,7 +20,7 @@ func TestRepositoryExample(t *testing.T) {
 	defer file.Close()
 
 	var out bytes.Buffer
-	if err := petooh.Process(file, &out); err != nil {
+	if err := petooh.Process(file, strings.NewReader(""), &out); err != nil {
 		t.Fatal(err)
 	}
 	if got := out.String(); got != "PETOOH" {
@@ -33,10 +33,10 @@ func TestProcess(t *testing.T) {
 		name, source, want string
 	}{
 		{"empty", "", ""},
-		{"separators", "K-🐓o Kud-ah\nKukarek kudah Kukarek", "\x00\x01"},
+		{"separators", "\uFEFF Ko-Kudah\nKukarek\tkudah\rKukarek-", "\x00\x01"},
 		{"byte underflow", "kO Kukarek Ko Kukarek", "\xff\x00"},
 		{"byte overflow", strings.Repeat("Ko", 256) + "Kud Kukarek kO kud Kukarek", "\x00"},
-		{"grow tape", "Ko" + strings.Repeat("Kudah", 4096) + "Kukarek" + strings.Repeat("kudah", 4096) + "Kukarek", "\x00\x01"},
+		{"return to first cell", "Ko" + strings.Repeat("Kudah", 4096) + "Kukarek" + strings.Repeat("kudah", 4096) + "Kukarek", "\x00\x01"},
 		{"loop at end", "KudahKokudahKoKudKudah" + strings.Repeat("Ko", 64) + "KukarekkudahkOkud", "A"},
 		{"skip loops", "Kudkud Kud Ko Kud kudah kud Kukarek kud Ko Kukarek", "\x01"},
 		{"nested loops", "KoKo Kud Kudah KoKo Kud Kudah " + strings.Repeat("Ko", 16) +
@@ -45,7 +45,8 @@ func TestProcess(t *testing.T) {
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			var out bytes.Buffer
-			if err := petooh.Process(iotest.OneByteReader(strings.NewReader(tt.source)), &out); err != nil {
+			source := iotest.OneByteReader(strings.NewReader(tt.source))
+			if err := petooh.Process(source, strings.NewReader(""), &out); err != nil {
 				t.Fatal(err)
 			}
 			if got := out.String(); got != tt.want {
@@ -57,7 +58,8 @@ func TestProcess(t *testing.T) {
 
 func TestAllBytes(t *testing.T) {
 	var out bytes.Buffer
-	if err := petooh.Process(strings.NewReader(strings.Repeat("KukarekKo", 256)), &out); err != nil {
+	source := strings.NewReader(strings.Repeat("KukarekKo", 256))
+	if err := petooh.Process(source, strings.NewReader(""), &out); err != nil {
 		t.Fatal(err)
 	}
 	if out.Len() != 256 {
@@ -71,11 +73,18 @@ func TestAllBytes(t *testing.T) {
 }
 
 func TestInvalidProgram(t *testing.T) {
-	for _, source := range []string{"Kudak", "kudah", "KoKudkudahkud", "kudkud", "Kukarek Ku", "Kukarek KudKo", "Kukarek kud"} {
+	for _, source := range []string{
+		"Kudak", "kudah", "KoKudkudahkud", "kudkud", "K-🐓o",
+		"Kukarek Ku", "Kukarek KudKo", "Kukarek kud", "kukarek Kukarek Kud",
+	} {
 		t.Run(source, func(t *testing.T) {
+			input := strings.NewReader("K")
 			var out bytes.Buffer
-			if err := petooh.Process(strings.NewReader(source), &out); err == nil {
+			if err := petooh.Process(strings.NewReader(source), input, &out); err == nil {
 				t.Fatal("expected an error")
+			}
+			if input.Len() != 1 {
+				t.Fatal("unexpected input read")
 			}
 			if out.Len() != 0 {
 				t.Fatalf("unexpected output %q", out.String())
@@ -84,14 +93,36 @@ func TestInvalidProgram(t *testing.T) {
 	}
 }
 
-func TestReadError(t *testing.T) {
+func TestSourceReadError(t *testing.T) {
 	r := io.MultiReader(strings.NewReader("Kukarek Ko"), iotest.ErrReader(io.ErrUnexpectedEOF))
 	var out bytes.Buffer
-	if err := petooh.Process(r, &out); !errors.Is(err, io.ErrUnexpectedEOF) {
+	if err := petooh.Process(r, strings.NewReader(""), &out); !errors.Is(err, io.ErrUnexpectedEOF) {
 		t.Fatalf("got %v, want the reader error", err)
 	}
 	if out.Len() != 0 {
 		t.Fatalf("unexpected output %q", out.String())
+	}
+}
+
+func TestInputByteWithEOF(t *testing.T) {
+	input := iotest.DataErrReader(strings.NewReader("K"))
+	var out bytes.Buffer
+	err := petooh.Process(strings.NewReader("kukarek Kukarek kukarek Kukarek"), input, &out)
+	if err != nil || out.String() != "K\x00" {
+		t.Fatalf("got %q, %v, want K followed by zero", out.Bytes(), err)
+	}
+}
+
+func TestInputReadError(t *testing.T) {
+	for _, input := range []io.Reader{
+		iotest.ErrReader(io.ErrUnexpectedEOF),
+		iotest.DataErrReader(io.MultiReader(strings.NewReader("K"), iotest.ErrReader(io.ErrUnexpectedEOF))),
+	} {
+		var out bytes.Buffer
+		err := petooh.Process(strings.NewReader("Kukarek kukarek Kukarek"), input, &out)
+		if !errors.Is(err, io.ErrUnexpectedEOF) || out.String() != "\x00" {
+			t.Fatalf("got %q, %v, want one zero byte and a read error", out.Bytes(), err)
+		}
 	}
 }
 
@@ -102,13 +133,19 @@ func (w failedWriter) Write([]byte) (int, error) {
 }
 
 func TestWriteError(t *testing.T) {
-	if err := petooh.Process(strings.NewReader("Kukarek"), failedWriter{io.ErrClosedPipe}); !errors.Is(err, io.ErrClosedPipe) {
+	input := strings.NewReader("K")
+	err := petooh.Process(strings.NewReader("Kukarek kukarek"), input, failedWriter{io.ErrClosedPipe})
+	if !errors.Is(err, io.ErrClosedPipe) {
 		t.Fatalf("got %v, want the writer error", err)
+	}
+	if input.Len() != 1 {
+		t.Fatal("read input after a failed write")
 	}
 }
 
 func TestShortWrite(t *testing.T) {
-	if err := petooh.Process(strings.NewReader("Kukarek"), failedWriter{}); !errors.Is(err, io.ErrShortWrite) {
+	err := petooh.Process(strings.NewReader("Kukarek"), strings.NewReader(""), failedWriter{})
+	if !errors.Is(err, io.ErrShortWrite) {
 		t.Fatalf("got %v, want a short write error", err)
 	}
 }
