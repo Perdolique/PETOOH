@@ -1,9 +1,11 @@
 module PetoohTests
 
 open System
+open System.Collections.Generic
 open System.Diagnostics
 open System.IO
 open System.Text
+open System.Text.RegularExpressions
 open System.Threading.Tasks
 open Microsoft.VisualStudio.TestTools.UnitTesting
 
@@ -85,7 +87,7 @@ type InterpreterTests() =
         Petooh.execute output.Add commands
         CollectionAssert.AreEqual([| "\001"; "\001" |], output.ToArray())
 
-let private run args =
+let private runBytes (input: byte array) args =
     task {
         let start = ProcessStartInfo("dotnet")
         start.WorkingDirectory <- AppContext.BaseDirectory
@@ -98,19 +100,27 @@ let private run args =
             start.ArgumentList.Add(arg)
 
         use child = Process.Start(start)
-        child.StandardInput.Close()
-        let output = child.StandardOutput.ReadToEndAsync()
+        use output = new MemoryStream()
+        let copy = child.StandardOutput.BaseStream.CopyToAsync(output)
         let error = child.StandardError.ReadToEndAsync()
 
         try
+            do! child.StandardInput.BaseStream.WriteAsync(input, 0, input.Length)
+            child.StandardInput.Close()
             do! child.WaitForExitAsync().WaitAsync(TimeSpan.FromSeconds(10.))
+            do! copy
         finally
             if not child.HasExited then
                 child.Kill()
 
-        let! stdout = output
         let! stderr = error
-        return child.ExitCode, stdout, stderr
+        return child.ExitCode, output.ToArray(), stderr
+    }
+
+let private run args =
+    task {
+        let! code, output, error = runBytes [||] args
+        return code, Encoding.UTF8.GetString(output), error
     }
 
 let private checkError args message : Task =
@@ -121,6 +131,66 @@ let private checkError args message : Task =
 
 [<TestClass>]
 type CommandLineTests() =
+    [<TestMethod>]
+    member _.SharedPrograms() : Task =
+        task {
+            let suite = Path.Combine(AppContext.BaseDirectory, "suite")
+            let deviations = Path.Combine(AppContext.BaseDirectory, "deviations.txt")
+            let result = @"((?:ok|syntax|runtime) (?:-|(?:[0-9A-F]{2})+))$"
+            let known = Dictionary<string, string>()
+
+            if File.Exists deviations then
+                for line in File.ReadLines deviations do
+                    let row = Regex.Match(line, @"^([\w/-]+) " + result)
+                    Assert.IsTrue(row.Success, line)
+                    Assert.IsTrue(known.TryAdd(row.Groups[1].Value, row.Groups[2].Value), line)
+
+            let seen = HashSet<string>()
+            let unexpected = ResizeArray<string>()
+            let mutable conforms = 0
+            let mutable differences = 0
+
+            for line in File.ReadLines(Path.Combine(suite, "cases.txt")) do
+                let row = Regex.Match(line, @"^([\w/-]+) (-|[\w/-]+\.in) " + result)
+                Assert.IsTrue(row.Success, line)
+                let name = row.Groups[1].Value
+                let input = row.Groups[2].Value
+                let standard = row.Groups[3].Value
+                Assert.IsTrue(seen.Add(name), $"Duplicate case: {name}")
+
+                let expected =
+                    match known.TryGetValue(name) with
+                    | true, value ->
+                        known.Remove(name) |> ignore
+                        Assert.AreNotEqual(standard, value, $"Remove stale deviation: {name}")
+                        value
+                    | false, _ -> standard
+
+                let data = if input = "-" then [||] else File.ReadAllBytes(Path.Combine(suite, input))
+                let! code, output, error = runBytes data [ Path.Combine(suite, name + ".koko") ]
+                let status =
+                    match code, error.TrimEnd() with
+                    | 0, "" -> "ok"
+                    | 1, message when Regex.IsMatch(message, @"^(Unexpected kud|Unmatched Kud) at instruction \d+\.$") -> "syntax"
+                    | _ -> failwith $"{name}: CLI failed ({code}): {error}"
+
+                let bytes = if output.Length = 0 then "-" else Convert.ToHexString(output)
+                let actual = status + " " + bytes
+                let detail = $"{name}: expected {expected}, got {actual}"
+                Console.WriteLine(detail)
+                if actual <> expected then unexpected.Add(detail)
+                elif actual = standard then conforms <- conforms + 1
+                else differences <- differences + 1
+
+            Assert.IsTrue(seen.Count > 0, "Empty PETOOH test suite")
+            Assert.AreEqual(0, known.Count, "Unknown deviations: " + String.Join(", ", known.Keys))
+            match Environment.GetEnvironmentVariable("PETOOH_REPORT") with
+            | null -> ()
+            | path -> File.WriteAllText(path, $"{conforms} {differences} 0 {unexpected.Count}\n")
+
+            Assert.AreEqual(0, unexpected.Count, String.Join(Environment.NewLine, unexpected))
+        }
+
     [<TestMethod; DoNotParallelize>]
     member _.OutputFailureIsNotReportedAsAFileError() =
         let output = Console.Out
