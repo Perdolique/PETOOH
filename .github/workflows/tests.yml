@@ -15,6 +15,7 @@ jobs:
     timeout-minutes: 5
     outputs:
       projects: ${{ steps.select.outputs.projects }}
+      cases: ${{ steps.select.outputs.cases }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -29,6 +30,7 @@ jobs:
           import json
           import os
           import subprocess
+          from pathlib import Path
 
           projects = {
               "ABAP", "Clojure", "CSharp", "CSharpWithDebug", "F#", "Go", "Haskell",
@@ -48,17 +50,24 @@ jobs:
                   selected.add("JavaScript")
               elif not path.lower().endswith(".md"):
                   project = path.partition("/")[0]
+                  if project == "tests":
+                      selected.update(projects)
                   if project in projects:
                       selected.add(project)
                   if path == "JavaScript/.node-version":
                       selected.add("ABAP")
 
+          cases = Path("tests/cases.txt")
+          count = sum(bool(line.strip()) for line in cases.read_bytes().splitlines()) if cases.is_file() else 0
           with open(os.environ["GITHUB_OUTPUT"], "a") as out:
+              print(f"cases={count}", file=out)
               print("projects=" + json.dumps(sorted(selected)), file=out)
 
   abap:
     name: 'ABAP'
     needs: changes
+    outputs: &test-outputs
+      counts: ${{ steps.report.outputs.counts }}
     if: contains(fromJSON(needs.changes.outputs.projects), 'ABAP')
     runs-on: ubuntu-24.04
     timeout-minutes: 20
@@ -75,13 +84,35 @@ jobs:
         with:
           node-version-file: JavaScript/.node-version
           package-manager-cache: false
-      - run: |
+      - env: &report-env
+          PETOOH_REPORT: ${{ runner.temp }}/petooh-counts
+        run: |
           npm ci --ignore-scripts
           npm test
+      - &collect
+        id: report
+        name: Collect test counts
+        if: ${{ !cancelled() }}
+        shell: python
+        env: *report-env
+        run: |
+          import os
+          import re
+          from pathlib import Path
+
+          path = Path(os.environ["PETOOH_REPORT"])
+          if path.is_file():
+              with path.open("rb") as report:
+                  data = report.read(46)
+              match = re.fullmatch(rb"([0-9]{1,10}(?: [0-9]{1,10}){3})(?:\r?\n)?", data)
+              counts = match[1].decode() if match else "invalid"
+              with open(os.environ["GITHUB_OUTPUT"], "a") as out:
+                  print("counts=" + counts, file=out)
 
   clojure:
     name: 'Clojure'
     needs: changes
+    outputs: *test-outputs
     if: contains(fromJSON(needs.changes.outputs.projects), 'Clojure')
     runs-on: ubuntu-24.04
     timeout-minutes: 20
@@ -98,11 +129,14 @@ jobs:
       - uses: DeLaGuardo/setup-clojure@904f30e4c15ed93873427f018aac3de830a2f04a # 13.8.0
         with:
           cli: '1.12.8.1691'
-      - run: clojure -M:test
+      - env: *report-env
+        run: clojure -M:test
+      - *collect
 
   csharp:
     name: 'CSharp'
     needs: changes
+    outputs: *test-outputs
     if: contains(fromJSON(needs.changes.outputs.projects), 'CSharp')
     runs-on: ubuntu-24.04
     timeout-minutes: 20
@@ -115,11 +149,14 @@ jobs:
         with:
           global-json-file: CSharp/global.json
       - &dotnet-test
-        run: dotnet test --project tests -c Release
+        env: *report-env
+        run: dotnet test --project tests -c Release --output Detailed
+      - *collect
 
   csharp-with-debug:
     name: 'CSharpWithDebug'
     needs: changes
+    outputs: *test-outputs
     if: contains(fromJSON(needs.changes.outputs.projects), 'CSharpWithDebug')
     runs-on: ubuntu-24.04
     timeout-minutes: 20
@@ -132,10 +169,12 @@ jobs:
         with:
           global-json-file: CSharpWithDebug/global.json
       - *dotnet-test
+      - *collect
 
   fsharp:
     name: 'F#'
     needs: changes
+    outputs: *test-outputs
     if: contains(fromJSON(needs.changes.outputs.projects), 'F#')
     runs-on: ubuntu-24.04
     timeout-minutes: 20
@@ -148,10 +187,12 @@ jobs:
         with:
           global-json-file: F#/global.json
       - *dotnet-test
+      - *collect
 
   go:
     name: 'Go'
     needs: changes
+    outputs: *test-outputs
     if: contains(fromJSON(needs.changes.outputs.projects), 'Go')
     runs-on: ubuntu-24.04
     timeout-minutes: 20
@@ -164,13 +205,16 @@ jobs:
         with:
           go-version-file: Go/go.mod
           cache: false
-      - run: go test ./...
+      - env: *report-env
+        run: go test -count=1 -v ./...
+      - *collect
 
   haskell:
     name: 'Haskell'
     env:
       GHC_VERSION: '9.14.2'
     needs: changes
+    outputs: *test-outputs
     if: contains(fromJSON(needs.changes.outputs.projects), 'Haskell')
     runs-on: ubuntu-24.04
     timeout-minutes: 20
@@ -189,11 +233,14 @@ jobs:
           ghc-version: ${{ env.GHC_VERSION }}
           cabal-version: '3.18.2.0'
           cabal-update: false
-      - run: cabal test --offline --test-show-details=direct
+      - env: *report-env
+        run: cabal test --offline --test-show-details=direct
+      - *collect
 
   java:
     name: 'Java'
     needs: changes
+    outputs: *test-outputs
     if: contains(fromJSON(needs.changes.outputs.projects), 'Java')
     runs-on: ubuntu-24.04
     timeout-minutes: 20
@@ -203,11 +250,14 @@ jobs:
     steps:
       - *checkout
       - *setup-java
-      - run: ./gradlew build
+      - env: *report-env
+        run: ./gradlew build
+      - *collect
 
   javascript:
     name: 'JavaScript'
     needs: changes
+    outputs: *test-outputs
     if: contains(fromJSON(needs.changes.outputs.projects), 'JavaScript')
     runs-on: ubuntu-24.04
     timeout-minutes: 20
@@ -217,11 +267,14 @@ jobs:
     steps:
       - *checkout
       - *setup-node
-      - run: node --test
+      - env: *report-env
+        run: node --test
+      - *collect
 
   llvm-compiler:
     name: 'LLVM-compiler'
     needs: changes
+    outputs: *test-outputs
     if: contains(fromJSON(needs.changes.outputs.projects), 'LLVM-compiler')
     runs-on: ubuntu-24.04
     timeout-minutes: 20
@@ -232,6 +285,7 @@ jobs:
       - *checkout
       - name: Build and test pthc
         shell: bash
+        env: *report-env
         run: |
           curl -fsSL --retry 2 https://apt.llvm.org/llvm-snapshot.gpg.key -o "$RUNNER_TEMP/llvm.asc"
           fingerprint=$(gpg --show-keys --with-colons "$RUNNER_TEMP/llvm.asc" | awk -F: '$1=="fpr"{print $10; exit}')
@@ -246,11 +300,13 @@ jobs:
           export PATH="/usr/lib/llvm-23/bin:$PATH"
           cmake -S . -B build -DCMAKE_CXX_COMPILER=clang++ -DCMAKE_BUILD_TYPE=Release -DLLVM_DIR="$(llvm-config --cmakedir)"
           cmake --build build --parallel
-          ctest --test-dir build --output-on-failure --no-tests=error
+          ctest --test-dir build --verbose --output-on-failure --no-tests=error
+      - *collect
 
   perl:
     name: 'Perl'
     needs: changes
+    outputs: *test-outputs
     if: contains(fromJSON(needs.changes.outputs.projects), 'Perl')
     runs-on: ubuntu-24.04
     timeout-minutes: 20
@@ -259,11 +315,17 @@ jobs:
         working-directory: 'Perl'
     steps:
       - *checkout
-      - run: docker run --rm -v "$GITHUB_WORKSPACE:/repo:ro" -w /tmp perl:5.44 prove -v /repo/Perl/t
+      - env: *report-env
+        run: |
+          touch "$PETOOH_REPORT"
+          docker run --rm -v "$GITHUB_WORKSPACE:/repo:ro" -v "$PETOOH_REPORT:/counts" \
+            -e PETOOH_REPORT=/counts -w /tmp perl:5.44 prove -v /repo/Perl/t
+      - *collect
 
   php:
     name: 'PHP'
     needs: changes
+    outputs: *test-outputs
     if: contains(fromJSON(needs.changes.outputs.projects), 'PHP')
     runs-on: ubuntu-24.04
     timeout-minutes: 20
@@ -272,11 +334,17 @@ jobs:
         working-directory: 'PHP'
     steps:
       - *checkout
-      - run: docker run --rm -v "$GITHUB_WORKSPACE:/repo:ro" -w /repo/PHP "php:$(cat .php-version)-cli" php tests/cli.php
+      - env: *report-env
+        run: |
+          touch "$PETOOH_REPORT"
+          docker run --rm -v "$GITHUB_WORKSPACE:/repo:ro" -v "$PETOOH_REPORT:/counts" \
+            -e PETOOH_REPORT=/counts -w /repo/PHP "php:$(cat .php-version)-cli" php tests/cli.php
+      - *collect
 
   python:
     name: 'Python'
     needs: changes
+    outputs: *test-outputs
     if: contains(fromJSON(needs.changes.outputs.projects), 'Python')
     runs-on: ubuntu-24.04
     timeout-minutes: 20
@@ -289,11 +357,14 @@ jobs:
         with:
           python-version-file: Python/.python-version
       - &python-test
+        env: *report-env
         run: python -W error -m unittest
+      - *collect
 
   ruby:
     name: 'Ruby'
     needs: changes
+    outputs: *test-outputs
     if: contains(fromJSON(needs.changes.outputs.projects), 'Ruby')
     runs-on: ubuntu-24.04
     timeout-minutes: 20
@@ -302,11 +373,17 @@ jobs:
         working-directory: 'Ruby'
     steps:
       - *checkout
-      - run: docker run --rm -v "$GITHUB_WORKSPACE:/repo:ro" -w /repo/Ruby "ruby:$(cat .ruby-version)-slim" ruby test_petooh.rb
+      - env: *report-env
+        run: |
+          touch "$PETOOH_REPORT"
+          docker run --rm -v "$GITHUB_WORKSPACE:/repo:ro" -v "$PETOOH_REPORT:/counts" \
+            -e PETOOH_REPORT=/counts -w /repo/Ruby "ruby:$(cat .ruby-version)-slim" ruby test_petooh.rb
+      - *collect
 
   rust:
     name: 'Rust'
     needs: changes
+    outputs: *test-outputs
     if: contains(fromJSON(needs.changes.outputs.projects), 'Rust')
     runs-on: ubuntu-24.04
     timeout-minutes: 20
@@ -315,13 +392,16 @@ jobs:
         working-directory: 'Rust'
     steps:
       - *checkout
-      - run: |
+      - env: *report-env
+        run: |
           rustup toolchain install stable --profile minimal
-          cargo +stable test --locked
+          cargo +stable test --locked -- --show-output
+      - *collect
 
   scala:
     name: 'Scala'
     needs: changes
+    outputs: *test-outputs
     if: contains(fromJSON(needs.changes.outputs.projects), 'Scala')
     runs-on: ubuntu-24.04
     timeout-minutes: 20
@@ -332,11 +412,14 @@ jobs:
       - *checkout
       - *setup-java
       - uses: sbt/setup-sbt@9491e4c02f17d1c7117b88ca1d882a6eb61c1895 # v1.6.1
-      - run: sbt testFull
+      - env: *report-env
+        run: sbt testFull
+      - *collect
 
   win-compiler:
     name: 'win-compiler'
     needs: changes
+    outputs: *test-outputs
     if: contains(fromJSON(needs.changes.outputs.projects), 'win-compiler')
     runs-on: windows-latest
     timeout-minutes: 20
@@ -360,3 +443,78 @@ jobs:
           Expand-Archive $archive $directory
           Add-Content $env:GITHUB_PATH $directory
       - *python-test
+      - *collect
+
+  conformance:
+    name: PETOOH conformance
+    needs:
+      - changes
+      - abap
+      - clojure
+      - csharp
+      - csharp-with-debug
+      - fsharp
+      - go
+      - haskell
+      - java
+      - javascript
+      - llvm-compiler
+      - perl
+      - php
+      - python
+      - ruby
+      - rust
+      - scala
+      - win-compiler
+    if: ${{ !cancelled() && needs.changes.result == 'success' && needs.changes.outputs.projects != '[]' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Compare the flock
+        shell: python
+        env:
+          JOBS: ${{ toJSON(needs) }}
+        run: |
+          import json
+          import os
+          import re
+
+          jobs = json.loads(os.environ["JOBS"])
+          selection = jobs["changes"]["outputs"]
+          total = int(selection["cases"])
+          ids = {"CSharpWithDebug": "csharp-with-debug", "F#": "fsharp"}
+
+          def check(project, report):
+              if not report:
+                  return None, "missing counts"
+              if not re.fullmatch(r"[0-9]{1,10}( [0-9]{1,10}){3}", report):
+                  return None, "invalid counts"
+              counts = list(map(int, report.split()))
+              if total == 0:
+                  return None, "missing or empty test suite"
+              if sum(counts) != total:
+                  return None, f"expected {total} cases, got {sum(counts)}"
+              if project != "ABAP" and counts[2]:
+                  return None, "incomplete checks"
+              return counts, None
+
+          failed = False
+          with open(os.environ["GITHUB_STEP_SUMMARY"], "a", encoding="utf-8") as out:
+              print("## PETOOH conformance 🐓\n", file=out)
+              print("| Implementation | Conforms | Known deviations | Not tested | Unexpected |", file=out)
+              print("| --- | ---: | ---: | ---: | ---: |", file=out)
+              for project in json.loads(selection["projects"]):
+                  job = jobs.get(ids.get(project, project.lower()), {})
+                  status = job.get("result", "missing")
+                  label = project if status == "success" else f"{project} ({status})"
+                  outputs = job.get("outputs") or {}
+                  counts, reason = check(project, outputs.get("counts"))
+                  if reason:
+                      print(f"| {label} — No report ({reason}) | — | — | — | — |", file=out)
+                      failed = True
+                  else:
+                      print(f"| {label} | " + " | ".join(map(str, counts)) + " |", file=out)
+                      failed = failed or status != "success" or counts[3] != 0
+
+          if failed:
+              raise SystemExit("Check the conformance table for failed jobs, missing reports or unexpected results.")

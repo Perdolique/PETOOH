@@ -1,3 +1,5 @@
+import os
+import re
 import subprocess
 import sys
 import unittest
@@ -12,15 +14,21 @@ USAGE = "Usage: python petooh.py <file.koko>"
 
 
 class CommandLineTests(unittest.TestCase):
-    def check_cli(
-        self, *args: Path | str, output: bytes = b"", error: str = ""
-    ) -> None:
-        result = subprocess.run(
+    def invoke_cli(
+        self, *args: Path | str, stdin: bytes = b""
+    ) -> subprocess.CompletedProcess[bytes]:
+        return subprocess.run(
             [sys.executable, "-W", "error", SCRIPT, *args],
+            input=stdin,
             check=False,
             capture_output=True,
             timeout=5,
         )
+
+    def check_cli(
+        self, *args: Path | str, output: bytes = b"", error: str = ""
+    ) -> None:
+        result = self.invoke_cli(*args)
         self.assertEqual(result.returncode, 1 if error else 0, result.stderr)
         self.assertEqual(result.stdout, output)
         self.assertEqual(result.stderr.decode().splitlines(), [error] if error else [])
@@ -30,6 +38,69 @@ class CommandLineTests(unittest.TestCase):
             path = Path(directory) / "test program.koko"
             path.write_text(code, encoding="utf-8")
             self.check_cli(path, output=output, error=error)
+
+    def run_case(self, source: Path, stdin: bytes) -> str:
+        result = self.invoke_cli(source, stdin=stdin)
+        self.assertIn(result.returncode, (0, 1), result.stderr)
+        if result.returncode == 0:
+            self.assertEqual(result.stderr, b"")
+            status = "ok"
+        elif re.fullmatch(
+            rb"(Invalid command|Unexpected kud|Unmatched Kud) at instruction \d+",
+            result.stderr.strip(),
+        ):
+            status = "syntax"
+        else:
+            self.assertIn(
+                result.stderr.strip(),
+                (b"Cannot move left of the first cell", b"Cannot move right of the last cell"),
+            )
+            status = "runtime"
+        return status + " " + (result.stdout.hex().upper() or "-")
+
+    def test_shared_programs(self):
+        suite = Path(__file__).resolve().parents[1] / "tests"
+        result = r"((?:ok|syntax|runtime) (?:-|(?:[0-9A-F]{2})+))"
+        known = {}
+        deviations = Path(__file__).with_name("deviations.txt")
+        if deviations.exists():
+            for line in deviations.read_text("ascii").splitlines():
+                match = re.fullmatch(r"([\w-]+(?:/[\w-]+)*) " + result, line)
+                self.assertIsNotNone(match, line)
+                name, value = match.groups()
+                self.assertNotIn(name, known)
+                known[name] = value
+
+        seen = set()
+        conforms = differences = unexpected = 0
+        for line in (suite / "cases.txt").read_text("ascii").splitlines():
+            match = re.fullmatch(r"([\w-]+(?:/[\w-]+)*) (-|[\w-]+(?:/[\w-]+)*\.in) " + result, line)
+            self.assertIsNotNone(match, line)
+            name, data, standard = match.groups()
+            self.assertNotIn(name, seen)
+            seen.add(name)
+            deviation = known.pop(name, None)
+            self.assertNotEqual(deviation, standard, f"Remove stale deviation: {name}")
+            expected = deviation or standard
+            with self.subTest(program=name):
+                stdin = b"" if data == "-" else (suite / data).read_bytes()
+                actual = self.run_case(suite / f"{name}.koko", stdin)
+                print(f"{name}: expected {expected}, got {actual}")
+                if actual != expected:
+                    unexpected += 1
+                elif deviation:
+                    differences += 1
+                else:
+                    conforms += 1
+                self.assertEqual(actual, expected)
+
+        self.assertTrue(seen, "Empty PETOOH test suite")
+        self.assertFalse(known, f"Unknown deviations: {list(known)}")
+        report = os.environ.get("PETOOH_REPORT")
+        if report and conforms + differences + unexpected == len(seen):
+            Path(report).write_text(
+                f"{conforms} {differences} 0 {unexpected}\n", encoding="ascii"
+            )
 
     def test_repository_example(self):
         self.check_cli(EXAMPLE, output=b"PETOOH")

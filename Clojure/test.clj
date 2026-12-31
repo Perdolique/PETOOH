@@ -1,28 +1,93 @@
 (ns petooh-test
-  (:require [clojure.java.process :as process]
+  (:require [clojure.java.io :as io]
+            [clojure.java.process :as process]
             [clojure.string :as str]
             [clojure.test :refer [deftest is run-tests successful?]]
-            [petooh :as petooh]))
+            [petooh :as petooh])
+  (:import [java.io File]
+           [java.nio.file Files]
+           [java.util HexFormat]))
 
 (defn run-program [source]
   (with-out-str (petooh/run-program source)))
 
 (defn run-cli [source]
-  (let [child (process/start (str (System/getProperty "java.home") "/bin/java")
-                             "-cp" (System/getProperty "java.class.path")
-                             "clojure.main" "clojure_petooh.clj")]
+  (let [out (File/createTempFile "petooh" ".out")
+        err (File/createTempFile "petooh" ".err")]
     (try
-      (spit (process/stdin child) source)
-      (when-not (.waitFor child 15 java.util.concurrent.TimeUnit/SECONDS)
-        (throw (ex-info "Interpreter timed out" {})))
-      {:exit (.exitValue child)
-       :out (slurp (process/stdout child))
-       :err (str/trim-newline (slurp (process/stderr child)))}
-      (finally (.destroyForcibly child)))))
+      (let [child (process/start {:in (process/from-file source)
+                                  :out (process/to-file out)
+                                  :err (process/to-file err)}
+                                 (str (System/getProperty "java.home") "/bin/java")
+                                 "-Dfile.encoding=UTF-8" "-Dstdout.encoding=UTF-8"
+                                 "-cp" (System/getProperty "java.class.path")
+                                 "clojure.main" "clojure_petooh.clj")]
+        (when-not (.waitFor child 15 java.util.concurrent.TimeUnit/SECONDS)
+          (.waitFor (.destroyForcibly child))
+          (throw (ex-info "Interpreter timed out" {})))
+        {:exit (.exitValue child)
+         :out (Files/readAllBytes (.toPath out))
+         :err (str/trim-newline (slurp err))})
+      (finally
+        (io/delete-file out)
+        (io/delete-file err)))))
 
 (deftest command-line
-  (is (= {:exit 0 :out "PETOOH" :err ""} (run-cli (slurp "../test.koko"))))
-  (is (= {:exit 1 :out "" :err "Invalid command"} (run-cli "K\no Kukarek"))))
+  (let [run #(update (run-cli %) :out (fn [out] (String. out "UTF-8")))
+        invalid (File/createTempFile "petooh" ".koko")]
+    (try
+      (spit invalid "K\no Kukarek")
+      (is (= {:exit 0 :out "PETOOH" :err ""} (run "../test.koko")))
+      (is (= {:exit 1 :out "" :err "Invalid command"} (run invalid)))
+      (finally (io/delete-file invalid)))))
+
+(defn read-table [path pattern]
+  (let [rows (mapv (fn [line]
+                     (if-let [row (re-matches pattern line)]
+                       (subvec row 1)
+                       (throw (ex-info "Invalid row" {:path path :line line}))))
+                   (Files/readAllLines (.toPath (io/file path))))]
+    (when (or (empty? rows) (not (apply distinct? (map first rows))))
+      (throw (ex-info "Empty table or duplicate case" {:path path})))
+    rows))
+
+(defn check-case [known [name input standard]]
+  (let [expected (get known name standard)
+        source (io/file "../tests" (str name ".koko"))]
+    (when (= (get known name) standard)
+      (throw (ex-info "Remove stale deviation" {:name name})))
+    ;; The CLI takes the program itself on stdin and has no separate data input.
+    (when (and (not= input "-") (not (.isFile (io/file "../tests" input))))
+      (throw (ex-info "Missing input file" {:name name :input input})))
+    (let [{:keys [exit out err]} (run-cli source)
+          status (cond
+                   (and (zero? exit) (empty? err)) "ok"
+                   (and (= exit 1) (#{"Missing kud" "Unexpected kud" "Invalid command"} err)) "syntax"
+                   (and (= exit 1) (= err "Cannot move left of the first cell")) "runtime"
+                   :else (throw (ex-info "CLI failed" {:name name :exit exit :error err})))
+          actual (str status " " (if (zero? (alength out))
+                                   "-"
+                                   (.formatHex (.withUpperCase (HexFormat/of)) out)))]
+      (println (str name ": expected " expected ", got " actual))
+      (is (= expected actual) name)
+      (cond
+        (not= expected actual) :unexpected
+        (= expected standard) :conforms
+        :else :known))))
+
+(deftest shared-programs
+  (let [cases (read-table "../tests/cases.txt"
+                          #"([\w-]+(?:/[\w-]+)*) (-|[\w-]+(?:/[\w-]+)*\.in) ((?:ok|syntax|runtime) (?:-|(?:[0-9A-F]{2})+))")
+        file (io/file "deviations.txt")
+        known (when (.exists file)
+                (into {} (read-table file #"([\w-]+(?:/[\w-]+)*) ((?:ok|syntax|runtime) (?:-|(?:[0-9A-F]{2})+))")))
+        names (set (map first cases))]
+    (doseq [name (keys known)]
+      (is (contains? names name) (str "Unknown deviation: " name)))
+    (let [counts (frequencies (map (partial check-case known) cases))]
+      (when-let [report (System/getenv "PETOOH_REPORT")]
+        (spit report (str (:conforms counts 0) " " (:known counts 0)
+                          " 0 " (:unexpected counts 0) "\n"))))))
 
 (deftest lines-without-commands
   (is (= "" (run-program "\n  \n---\n")))

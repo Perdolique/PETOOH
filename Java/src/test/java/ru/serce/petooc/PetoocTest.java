@@ -7,11 +7,16 @@ import org.junit.jupiter.params.provider.ValueSource;
 
 import java.io.IOException;
 import java.lang.classfile.ClassFile;
+import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
+import java.util.HashMap;
+import java.util.HashSet;
+import java.util.HexFormat;
 import java.util.List;
 import java.util.concurrent.TimeUnit;
+import java.util.regex.Pattern;
 
 import static org.junit.jupiter.api.Assertions.*;
 
@@ -94,6 +99,81 @@ class PetoocTest {
         assertError(compile(source("Ko").toString()));
     }
 
+    private static final Path SUITE = Path.of("../tests");
+    private static final Pattern CASE = Pattern.compile("([\\w-]+(?:/[\\w-]+)*) (-|[\\w-]+(?:/[\\w-]+)*\\.in) ((?:ok|syntax|runtime) (?:-|(?:[0-9A-F]{2})+))");
+    private static final Pattern DEVIATION = Pattern.compile("([\\w-]+(?:/[\\w-]+)*) ((?:ok|syntax|runtime) (?:-|(?:[0-9A-F]{2})+))");
+
+    @Test
+    void checksSharedPrograms() throws Exception {
+        var known = new HashMap<String, String>();
+        Path deviations = Path.of("deviations.txt");
+        if (Files.exists(deviations)) {
+            for (String line : Files.readAllLines(deviations)) {
+                var row = DEVIATION.matcher(line);
+                assertTrue(row.matches(), line);
+                assertNull(known.put(row.group(1), row.group(2)), "Duplicate deviation: " + line);
+            }
+        }
+
+        int conforms = 0;
+        int differences = 0;
+        var unexpected = new ArrayList<String>();
+        var names = new HashSet<String>();
+        for (String line : Files.readAllLines(SUITE.resolve("cases.txt"))) {
+            var row = CASE.matcher(line);
+            assertTrue(row.matches(), line);
+            String name = row.group(1);
+            assertTrue(names.add(name), "Duplicate case: " + name);
+            String standard = row.group(3);
+            String deviation = known.remove(name);
+            assertNotEquals(standard, deviation, "Remove stale deviation: " + name);
+            String expected = deviation == null ? standard : deviation;
+            String actual = runCase(name, row.group(2));
+            String detail = name + ": expected " + expected + ", got " + actual;
+            System.out.println(detail);
+            if (!actual.equals(expected)) {
+                unexpected.add(detail);
+            } else if (deviation == null) {
+                conforms++;
+            } else {
+                differences++;
+            }
+        }
+        assertFalse(names.isEmpty(), "Empty PETOOH test suite");
+        assertTrue(known.isEmpty(), "Unknown deviations: " + known.keySet());
+        String report = System.getenv("PETOOH_REPORT");
+        if (report != null) {
+            Files.writeString(Path.of(report), conforms + " " + differences + " 0 " + unexpected.size() + "\n");
+        }
+        assertTrue(unexpected.isEmpty(), String.join("\n", unexpected));
+    }
+
+    private String runCase(String name, String input) throws Exception {
+        Path work = Files.createTempDirectory(directory, "chick");
+        Path data = input.equals("-") ? Files.createFile(work.resolve("empty.in")) : SUITE.resolve(input);
+        assertTrue(Files.isRegularFile(data), input);
+        Files.copy(SUITE.resolve(name + ".koko"), work.resolve("Chick.koko"));
+        var compiler = java(work, null, List.of("-jar", System.getProperty("petooc.jar"), "Chick.koko"));
+        assertEquals("", compiler.out(), name);
+        if (compiler.exitCode() == 1 && compiler.err().strip().matches(
+                "Compiler error: (Invalid command at position \\d+|Unexpected kud|Missing kud|Input length = \\d+)")) {
+            return "syntax -";
+        }
+        assertEquals(0, compiler.exitCode(), name + ": " + compiler.err());
+        assertEquals("", compiler.err(), name);
+        var program = java(work, data, List.of("-cp", ".", "Chick"));
+        String status = "ok";
+        if (program.exitCode() == 1 && program.err().startsWith(
+                "Exception in thread \"main\" java.lang.ArrayIndexOutOfBoundsException:")) {
+            status = "runtime";
+        } else {
+            assertEquals(0, program.exitCode(), name + ": " + program.err());
+            assertEquals("", program.err(), name);
+        }
+        String bytes = HexFormat.of().withUpperCase().formatHex(program.bytes());
+        return status + " " + (bytes.isEmpty() ? "-" : bytes);
+    }
+
     private Path source(String program) throws IOException {
         return Files.writeString(directory.resolve("example.koko"), program);
     }
@@ -120,19 +200,31 @@ class PetoocTest {
         return java(command);
     }
 
-    private record Result(int exitCode, String out, String err) {}
+    private record Result(int exitCode, byte[] bytes, String err) {
+        String out() {
+            return new String(bytes, StandardCharsets.UTF_8);
+        }
+    }
 
     private Result java(List<String> args) throws Exception {
+        return java(directory, null, args);
+    }
+
+    private Result java(Path work, Path input, List<String> args) throws Exception {
         var command = new ArrayList<>(List.of(System.getProperty("java.home") + "/bin/java",
                 "-Xverify:all", "-Dfile.encoding=UTF-8", "-Dstdout.encoding=UTF-8"));
         command.addAll(args);
-        Path stdout = directory.resolve("stdout");
-        Path stderr = directory.resolve("stderr");
-        Process process = new ProcessBuilder(command).directory(directory.toFile())
-                .redirectOutput(stdout.toFile()).redirectError(stderr.toFile()).start();
+        Path stdout = work.resolve("stdout");
+        Path stderr = work.resolve("stderr");
+        var builder = new ProcessBuilder(command).directory(work.toFile())
+                .redirectOutput(stdout.toFile()).redirectError(stderr.toFile());
+        if (input != null) {
+            builder.redirectInput(input.toFile());
+        }
+        Process process = builder.start();
         try {
             assertTrue(process.waitFor(10, TimeUnit.SECONDS), "Java process timed out");
-            return new Result(process.exitValue(), Files.readString(stdout), Files.readString(stderr));
+            return new Result(process.exitValue(), Files.readAllBytes(stdout), Files.readString(stderr));
         } finally {
             process.destroyForcibly();
         }

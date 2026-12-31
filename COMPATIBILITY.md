@@ -65,8 +65,10 @@ The [JavaScript module](JavaScript/README.md#use-as-an-es-module) returns the st
 
 ## What has been checked?
 
-The [seven examples without input](examples/README.md) ran across the flock. Their output matched the lessons, with the extra newline from the JavaScript and Perl command-line tools. The compiler checks ran the generated JVM classes, LLVM bitcode and Windows executables. The [ABAP checks](ABAP/README.md#tests) used the interpreter class translated to JavaScript. They do not cover the SAP GUI file picker or display.
+All 17 birds run the [shared programs](tests/README.md) in their usual test suites. Each test checks the result and the exact output, including any bytes written before an error. For Java, LLVM and Windows x64, the tests run the compiled program too. [ABAP](ABAP/README.md#tests) checks the string and errors from the translated interpreter class. The log shows which checks need SAP GUI.
 
-Haskell also ran [the echo example](examples/README.md#8-repeat-after-the-rooster). These small programs cover all eight calls between them. The parser, tape limits and error cases in the table also draw on the linked source and implementation tests.
+Each project records its current differences in `deviations.txt`. A green run means the results match either the standard or those exact entries. For example, the [JavaScript CLI](JavaScript/deviations.txt) must still write `C3 BF 0A` for `kO Kukarek` until the bird learns to write `FF` and we remove the entry.
 
-The [pull request checks](.github/workflows/tests.yml) compare the seven JavaScript runs with their expected output, including the self-portrait in the [README](README.md). Haskell checks a binary echo and its current error on empty input. Passing these checks leaves the differences above in place.
+The [pull request checks](.github/workflows/tests.yml) run the projects affected by the change. A change to the shared test data calls in the whole flock. The run summary shows how many programs conform, match a known difference, have checks marked `Not tested` or gave an unexpected result. A missing or invalid report gets a `No report` row and fails the summary.
+
+The birds also keep their own checks. JavaScript runs the [seven examples without input](examples/README.md), including the rooster in the [README](README.md). Haskell checks a [binary echo](examples/README.md#8-repeat-after-the-rooster) and its current error on empty input.

@@ -32,5 +32,10 @@ tasks.named('test') {
     def compilerJar = tasks.named('jar').flatMap { it.archiveFile }
     inputs.file(compilerJar)
     inputs.file('../test.koko')
+    inputs.files(fileTree('../tests') { exclude '**/*.md' }, 'deviations.txt')
+    if (System.getenv('PETOOH_REPORT')) {
+        outputs.upToDateWhen { false }
+        testLogging.showStandardStreams = true
+    }
     systemProperty 'petooc.jar', compilerJar.get().asFile
 }

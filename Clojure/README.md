@@ -14,6 +14,8 @@ clojure -M clojure_petooh.clj < ../test.koko
 
 ## Tests
 
+The [shared tests](../tests/README.md) feed the source bytes to the CLI on standard input. The chick has no separate data input. The test JVM uses UTF-8 so that its text output has the same bytes on Windows and Linux.
+
 ```sh
 clojure -M:test
 ```

@@ -2,16 +2,22 @@
 
 module Main (main) where
 
-import Control.Monad (unless)
+import Control.Monad (forM, forM_, unless, when)
 import Data.ByteString (ByteString)
 import Data.ByteString qualified as BS
+import Data.Char (isAlphaNum, isAscii, isHexDigit, isLower)
+import Data.List (isInfixOf, isPrefixOf, isSuffixOf, nub)
+import Data.Maybe (fromMaybe, isJust)
+import System.Environment (lookupEnv)
 import System.Exit (ExitCode (..), die)
-import System.IO (hClose, hGetContents')
+import System.IO (hClose, hGetContents', readFile')
+import System.IO.Error (catchIOError, isDoesNotExistError)
 import System.Process
     ( CreateProcess (..), StdStream (CreatePipe), proc, waitForProcess
     , withCreateProcess
     )
 import System.Timeout (timeout)
+import Text.Printf (printf)
 
 type Result = (ExitCode, ByteString, String)
 
@@ -39,6 +45,78 @@ check name args input expected = do
 
 copies :: Int -> ByteString -> ByteString
 copies n = BS.concat . replicate n
+
+data Outcome = Conforms | Known | Unexpected deriving (Eq)
+
+data Table = Cases | Deviations
+
+readTable :: Table -> FilePath -> IO [(String, FilePath, String)]
+readTable table file = do
+    rows <- lines <$> readFile' file
+    when (null rows) $ die ("Empty table: " ++ file)
+    entries <- traverse parseRow rows
+    let names = [name | (name, _, _) <- entries]
+    unless (names == nub names) $ die ("Duplicate case in " ++ file)
+    pure entries
+  where
+    parseRow row = case (table, words row) of
+        (_, fields) | unwords fields /= row -> invalid
+        (Cases, [name, input, status, output]) -> entry name input status output
+        (Deviations, [name, status, output]) -> entry name "-" status output
+        _ -> invalid
+      where
+        invalid = die ("Invalid row in " ++ file ++ ": " ++ row)
+    validName name = not (null name) && all validChar name
+        && not ("/" `isPrefixOf` name || "/" `isSuffixOf` name || "//" `isInfixOf` name)
+    validChar c = (isAscii c && isAlphaNum c) || c `elem` ("_-/" :: String)
+    validInput "-" = True
+    validInput path = ".in" `isSuffixOf` path && validName (take (length path - 3) path)
+    entry name input status output = do
+        let hex digit = isHexDigit digit && not (isLower digit)
+        unless (validName name && validInput input) $ die ("Invalid path in " ++ file ++ ": " ++ name)
+        unless (status `elem` ["ok", "syntax", "runtime"]
+                && (output == "-" || (even (length output) && all hex output))) $
+            die ("Invalid result for " ++ name)
+        pure (name, input, status ++ " " ++ output)
+
+observe :: String -> FilePath -> IO String
+observe name input = do
+    bytes <- if input == "-" then pure BS.empty else BS.readFile ("../tests/" ++ input)
+    result <- timeout 10000000 (run ["../tests/" ++ name ++ ".koko"] bytes)
+    case result of
+        Just (code, out, err) -> do
+            status <- case (code, err) of
+                (ExitSuccess, "") -> pure "ok"
+                (ExitFailure 1, msg)
+                    | "Invalid program at line " `isPrefixOf` msg -> pure "syntax"
+                    | msg `elem` ["Data pointer outside the tape.\n", "Expected an input byte.\n"] -> pure "runtime"
+                _ -> die (name ++ ": CLI failed " ++ show (code, err))
+            let output = if BS.null out then "-" else concatMap (printf "%02X") (BS.unpack out)
+            pure (status ++ " " ++ output)
+        Nothing -> die (name ++ ": CLI timed out")
+
+conformance :: IO ()
+conformance = do
+    cases <- readTable Cases "../tests/cases.txt"
+    rows <- readTable Deviations "deviations.txt" `catchIOError` \err ->
+        if isDoesNotExistError err then pure [] else ioError err
+    let names = [name | (name, _, _) <- cases]
+        deviations = [(name, value) | (name, _, value) <- rows]
+    forM_ deviations $ \(name, _) ->
+        unless (name `elem` names) $ die ("Unknown deviation: " ++ name)
+    results <- forM cases $ \(name, input, standard) -> do
+        let known = lookup name deviations
+            expected = fromMaybe standard known
+        when (known == Just standard) $ die ("Remove stale deviation: " ++ name)
+        actual <- observe name input
+        putStrLn (name ++ ": expected " ++ expected ++ ", got " ++ actual)
+        pure $ if expected /= actual then Unexpected
+               else if isJust known then Known else Conforms
+    let count key = show (length (filter (== key) results))
+    report <- lookupEnv "PETOOH_REPORT"
+    forM_ report $ \file ->
+        writeFile file (unwords [count Conforms, count Known, "0", count Unexpected] ++ "\n")
+    when (Unexpected `elem` results) $ die "Unexpected PETOOH results."
 
 main :: IO ()
 main = do
@@ -76,3 +154,4 @@ main = do
     invalid "unexpected end" "Kukarek kud" "Invalid program at line 1, column 9."
     check "missing file" ["test/missing.koko"] "" (failure "Cannot read the program file.")
     check "extra arguments" ["a", "b"] "" (failure "Usage: petooh [file.koko]")
+    conformance

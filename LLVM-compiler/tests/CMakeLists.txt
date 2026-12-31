@@ -28,3 +28,8 @@ add_program_test(unmatched_loops "-DSOURCE=kud\n  Kud"
     "-DERROR=Unopened loop at line 1:1\nUnclosed loop at line 2:3")
 add_program_test(missing_input -DINPUT=missing.koko "-DERROR=Failed to open input file")
 add_program_test(missing_directory -DBITCODE=missing/output.bc "-DERROR=Failed to write output file")
+
+add_test(NAME conformance COMMAND "${CMAKE_COMMAND}"
+    "-DCOMPILER=$<TARGET_FILE:pthc>" "-DLLI=${LLI}" "-DSUITE=${PROJECT_SOURCE_DIR}/../tests"
+    -P "${CMAKE_CURRENT_SOURCE_DIR}/conformance.cmake")
+set_tests_properties(conformance PROPERTIES TIMEOUT 120)

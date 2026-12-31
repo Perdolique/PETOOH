@@ -6,10 +6,12 @@ Run these commands from the `Go` directory.
 
 ```sh
 go run ./example ../test.koko
-go test ./...
+go test -count=1 ./...
 ```
 
 The example prints `PETOOH` without a trailing newline.
+
+The [shared programs](../tests/README.md) live outside the Go module. Use `-count=1` so the chick runs them again after a change instead of returning a cached result.
 
 The CLI reports errors on stderr and exits with code 1.
 

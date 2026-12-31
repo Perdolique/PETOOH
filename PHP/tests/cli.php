@@ -2,25 +2,31 @@
 
 declare(strict_types=1);
 
-function run(array|string $input): array
+function run(array|string $input, ?string $data = null): array
 {
     $arguments = is_string($input) ? ['php://stdin'] : $input;
+    if ($data !== null && !is_file($data)) {
+        throw new RuntimeException("Invalid input file: $data");
+    }
+    $stdin = $data === null ? ['pipe', 'r'] : ['file', $data, 'rb'];
     $process = proc_open(
         [
             PHP_BINARY, '-n', '-d', 'error_reporting=-1', '-d', 'display_errors=stderr',
-            __DIR__ . '/../petooh.php', ...$arguments,
+            '-d', 'max_execution_time=15', __DIR__ . '/../petooh.php', ...$arguments,
         ],
-        [0 => ['pipe', 'r'], 1 => ['pipe', 'w'], 2 => ['pipe', 'w']],
+        [0 => $stdin, 1 => ['pipe', 'w'], 2 => ['pipe', 'w']],
         $pipes,
     );
     if (!is_resource($process)) {
         throw new RuntimeException('Cannot start the PHP interpreter');
     }
 
-    if (is_string($input)) {
-        fwrite($pipes[0], $input);
+    if (isset($pipes[0])) {
+        if (is_string($input) && fwrite($pipes[0], $input) !== strlen($input)) {
+            throw new RuntimeException('Cannot write the test input');
+        }
+        fclose($pipes[0]);
     }
-    fclose($pipes[0]);
     $stdout = stream_get_contents($pipes[1]);
     $stderr = stream_get_contents($pipes[2]);
     fclose($pipes[1]);
@@ -65,5 +71,70 @@ foreach ($tests as $name => $case) {
     }
 }
 
-printf("%d tests, %d failures\n", count($tests), $failures);
+$suite = __DIR__ . '/../../tests';
+$deviations = __DIR__ . '/../deviations.txt';
+$result = '((?:ok|syntax|runtime) (?:-|(?:[0-9A-F]{2})+))';
+$known = [];
+if (file_exists($deviations)) {
+    $rows = file($deviations, FILE_IGNORE_NEW_LINES);
+    if ($rows === false) {
+        throw new RuntimeException("Cannot read $deviations");
+    }
+    foreach ($rows as $row) {
+        if (!preg_match("~^([\\w-]+(?:/[\\w-]+)*) $result$~", $row, $fields) || isset($known[$fields[1]])) {
+            throw new RuntimeException("Invalid or duplicate deviation: $row");
+        }
+        $known[$fields[1]] = $fields[2];
+    }
+}
+
+$cases = file("$suite/cases.txt", FILE_IGNORE_NEW_LINES);
+if (!$cases) {
+    throw new RuntimeException('Missing or empty PETOOH test suite');
+}
+$seen = [];
+$conforms = $differences = $unexpected = 0;
+foreach ($cases as $row) {
+    if (!preg_match("~^([\\w-]+(?:/[\\w-]+)*) (-|[\\w-]+(?:/[\\w-]+)*\\.in) $result$~", $row, $fields)) {
+        throw new RuntimeException("Invalid case: $row");
+    }
+    [, $name, $input, $standard] = $fields;
+    if (isset($seen[$name])) {
+        throw new RuntimeException("Duplicate case: $name");
+    }
+    $seen[$name] = true;
+    if (($known[$name] ?? null) === $standard) {
+        throw new RuntimeException("Remove stale deviation: $name");
+    }
+    $expected = $known[$name] ?? $standard;
+    unset($known[$name]);
+
+    $data = $input === '-' ? null : "$suite/$input";
+    [$exit, $stdout, $stderr] = run(["$suite/$name.koko"], $data);
+    $status = match (true) {
+        $exit === 0 && $stderr === '' => 'ok',
+        $exit === 1 && $stderr === "Cannot move left of the first cell\n" => 'runtime',
+        $exit === 1 && preg_match('/^(Invalid command|Unexpected kud|Unmatched Kud) at instruction \d+\n\z/', $stderr) => 'syntax',
+        default => throw new RuntimeException("$name: CLI failed ($exit): $stderr"),
+    };
+    $actual = $status . ' ' . ($stdout === '' ? '-' : strtoupper(bin2hex($stdout)));
+    echo "$name: expected $expected, got $actual\n";
+    if ($actual !== $expected) {
+        ++$unexpected;
+    } elseif ($actual === $standard) {
+        ++$conforms;
+    } else {
+        ++$differences;
+    }
+}
+
+if ($known) {
+    throw new RuntimeException('Unknown deviations: ' . implode(', ', array_keys($known)));
+}
+$report = getenv('PETOOH_REPORT');
+if ($report !== false && file_put_contents($report, "$conforms $differences 0 $unexpected\n") === false) {
+    throw new RuntimeException("Cannot write $report");
+}
+$failures += $unexpected;
+printf("%d tests, %d failures\n", count($tests) + count($cases), $failures);
 exit($failures === 0 ? 0 : 1);

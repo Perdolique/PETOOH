@@ -2,7 +2,7 @@
     "private": true,
     "type": "module",
     "scripts": {
-        "test": "node prepare-test.js && abap_transpile && node .test/output/index.mjs --filter ZPETOOH"
+        "test": "node prepare-test.js && abap_transpile && node .test/output/index.mjs --filter ZPETOOH && node --test --test-timeout=120000 conformance.test.js"
     },
     "devDependencies": {
         "@abaplint/runtime": "2.15.6",

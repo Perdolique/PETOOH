@@ -1,24 +1,45 @@
 package ru.zuynew.petooh
 
 import java.io.ByteArrayOutputStream
+import java.nio.charset.MalformedInputException
 import java.nio.charset.StandardCharsets.UTF_8
 import java.nio.file.{Files, Path}
 import java.time.Duration
+import java.util.HexFormat
+import scala.collection.mutable
+import scala.concurrent.duration.DurationInt
+import scala.jdk.CollectionConverters.*
 
 class PetoohTest extends munit.FunSuite:
+  // The shared test starts a fresh JVM for each chick.
+  override val munitTimeout = 2.minutes
+
   private val example = "../test.koko"
   private val usage = "Usage: java -jar target/petooh.jar <file.koko>"
 
-  private def checkJar(args: String*)(status: Int, output: String, error: String): Unit =
+  private def runJar(args: Seq[String], input: Option[Path]): (Int, Array[Byte], String) =
     val java = Path.of(sys.props("java.home"), "bin", "java").toString
     val command = Seq(java, "-jar", "target/petooh.jar") ++ args
-    val process = new ProcessBuilder(command*).start()
-    if !process.waitFor(Duration.ofSeconds(10)) then
-      process.destroyForcibly()
-      fail("The JAR did not exit within 10 seconds")
-    assertEquals(process.exitValue(), status)
-    assertEquals(String(process.getInputStream.readAllBytes(), UTF_8), output)
-    assertEquals(String(process.getErrorStream.readAllBytes(), UTF_8), error)
+    val builder = new ProcessBuilder(command*)
+    input.foreach(file => builder.redirectInput(file.toFile))
+    val out = Files.createTempFile("petooh", ".out")
+    val err = Files.createTempFile("petooh", ".err")
+    try
+      val process = builder.redirectOutput(out.toFile).redirectError(err.toFile).start()
+      process.getOutputStream.close()
+      if !process.waitFor(Duration.ofSeconds(10)) then
+        process.destroyForcibly().waitFor()
+        fail("The JAR did not exit within 10 seconds")
+      (process.exitValue(), Files.readAllBytes(out), Files.readString(err, UTF_8))
+    finally
+      Files.deleteIfExists(out)
+      Files.deleteIfExists(err)
+
+  private def checkJar(args: String*)(status: Int, output: String, error: String): Unit =
+    val (exit, bytes, stderr) = runJar(args, None)
+    assertEquals(exit, status)
+    assertEquals(String(bytes, UTF_8), output)
+    assertEquals(stderr, error)
 
   private def checkCliError(args: String*)(error: String): Unit =
     val stdout = ByteArrayOutputStream()
@@ -45,6 +66,67 @@ class PetoohTest extends munit.FunSuite:
       Files.writeString(path, script)
       checkCliError(path.toString)(error)
     finally Files.delete(path)
+
+  test("the JAR runs the shared programs") {
+    val suite = Path.of("../tests")
+    val deviations = Path.of("deviations.txt")
+    val result = """((?:ok|syntax|runtime) (?:-|(?:[0-9A-F]{2})+))"""
+    val deviation = ("""([\w-]+(?:/[\w-]+)*) """ + result).r
+    val program = ("""([\w-]+(?:/[\w-]+)*) (-|[\w-]+(?:/[\w-]+)*\.in) """ + result).r
+    val known = mutable.Map.empty[String, String]
+    if Files.exists(deviations) then
+      Files.readAllLines(deviations).asScala.foreach {
+        case deviation(name, value) =>
+          assert(known.put(name, value).isEmpty, s"Duplicate deviation: $name")
+        case line => fail(s"Invalid deviation: $line")
+      }
+
+    val seen = mutable.Set.empty[String]
+    val unexpected = mutable.ArrayBuffer.empty[String]
+    var conforms = 0
+    var differences = 0
+    Files.readAllLines(suite.resolve("cases.txt")).asScala.foreach {
+      case program(name, input, standard) =>
+        assert(seen.add(name), s"Duplicate case: $name")
+        val expected = known.remove(name) match
+          case Some(value) =>
+            assertNotEquals(value, standard, s"Remove stale deviation: $name")
+            value
+          case None => standard
+
+        val source = suite.resolve(name + ".koko")
+        val data = Option.when(input != "-")(suite.resolve(input))
+        val (exit, bytes, error) = runJar(Seq(source.toString), data)
+        val status = (exit, error.trim) match
+          case (0, "")                                         => "ok"
+          case (1, "Cannot move left of the first cell")       => "runtime"
+          case (1, msg) if msg == s"Cannot read file: $source" =>
+            intercept[MalformedInputException](Files.readString(source))
+            "syntax"
+          case (1, msg)
+              if msg.matches(
+                "(Invalid command|Unexpected kud|Unmatched Kud) at instruction [0-9]+"
+              ) =>
+            "syntax"
+          case _ => fail(s"$name: JAR failed ($exit): $error")
+
+        val output = if bytes.isEmpty then "-" else HexFormat.of().withUpperCase().formatHex(bytes)
+        val actual = s"$status $output"
+        val detail = s"$name: expected $expected, got $actual"
+        println(detail)
+        if actual != expected then unexpected += detail
+        else if actual == standard then conforms += 1
+        else differences += 1
+      case line => fail(s"Invalid case: $line")
+    }
+
+    assert(seen.nonEmpty, "Empty PETOOH test suite")
+    assert(known.isEmpty, s"Unknown deviations: ${known.keys.mkString(", ")}")
+    sys.env.get("PETOOH_REPORT").foreach { path =>
+      Files.writeString(Path.of(path), s"$conforms $differences 0 ${unexpected.size}\n")
+    }
+    assert(unexpected.isEmpty, unexpected.mkString("\n"))
+  }
 
   test("the repository example prints PETOOH without a newline") {
     checkJar(example)(0, "PETOOH", "")
