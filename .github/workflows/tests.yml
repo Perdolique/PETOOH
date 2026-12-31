@@ -102,9 +102,10 @@ jobs:
 
           path = Path(os.environ["PETOOH_REPORT"])
           if path.is_file():
-              data = path.read_bytes()
-              valid = re.fullmatch(rb"[0-9 ]+\r?\n?", data)
-              counts = data.decode().rstrip("\r\n") if valid else "invalid"
+              with path.open("rb") as report:
+                  data = report.read(46)
+              match = re.fullmatch(rb"([0-9]{1,10}(?: [0-9]{1,10}){3})(?:\r?\n)?", data)
+              counts = match[1].decode() if match else "invalid"
               with open(os.environ["GITHUB_OUTPUT"], "a") as out:
                   print("counts=" + counts, file=out)
 
