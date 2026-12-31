@@ -10,17 +10,21 @@ my $dir = tempdir(CLEANUP => 1);
 
 sub invoke ($input, @args) {
     my $err = gensym;
-    my $pid = open3(my $in, my $out, $err, $^X, "$Bin/../petooh.pl", @args);
+    my ($file, $in);
+    if (defined $input) {
+        die "Invalid input file: $input" unless -f $input;
+        open $file, '<:raw', $input or die "$input: $!";
+        $in = '<&' . fileno($file);
+    }
+    my $pid = open3($in, my $out, $err, $^X, "$Bin/../petooh.pl", @args);
     local $SIG{ALRM} = sub {
         kill 'KILL', $pid;
         waitpid $pid, 0;
         die "Interpreter timed out: @args";
     };
     alarm 15;
-    binmode $in, ':raw';
     binmode $out, ':raw';
-    print {$in} $input;
-    close $in or die $!;
+    close $in or die $! unless defined $input;
     local $/;
     my $stdout = <$out>;
     my $stderr = <$err>;
@@ -31,7 +35,7 @@ sub invoke ($input, @args) {
 }
 
 sub run (@args) {
-    return invoke('', @args);
+    return invoke(undef, @args);
 }
 
 sub program ($source) {
@@ -66,10 +70,11 @@ T2->like(program('kud'), [1, '', qr/Unexpected kud/], 'unexpected loop end');
 T2->like(program('KoKuka'), [1, '', qr/Invalid command/], 'incomplete command');
 T2->like(program('kudah'), [1, '', qr/first cell/], 'move left of the first cell');
 
-sub read_bytes ($path) {
+sub read_rows ($path) {
     open my $fh, '<:raw', $path or die "$path: $!";
-    local $/;
-    return readline $fh // die "Cannot read $path: $!";
+    my @rows = <$fh>;
+    chomp @rows;
+    return @rows;
 }
 
 my $suite = "$Bin/../../tests";
@@ -77,8 +82,8 @@ my $deviations = "$Bin/../deviations.txt";
 my $result = qr/(?:ok|syntax|runtime) (?:-|(?:[0-9A-F]{2})+)/;
 my %known;
 if (-e $deviations) {
-    for my $line (split /\n/, read_bytes($deviations)) {
-        my ($name, $value) = $line =~ m{\A([\w/-]+) ($result)\z}
+    for my $line (read_rows($deviations)) {
+        my ($name, $value) = $line =~ m{\A([\w-]+(?:/[\w-]+)*) ($result)\z}
             or die "Invalid deviation: $line";
         die "Duplicate deviation: $name" if exists $known{$name};
         $known{$name} = $value;
@@ -87,14 +92,14 @@ if (-e $deviations) {
 
 my %seen;
 my ($conforms, $differences, $unexpected) = (0, 0, 0);
-for my $line (split /\n/, read_bytes("$suite/cases.txt")) {
-    my ($name, $data, $standard) = $line =~ m{\A([\w/-]+) (-|[\w/-]+\.in) ($result)\z}
+for my $line (read_rows("$suite/cases.txt")) {
+    my ($name, $data, $standard) = $line =~ m{\A([\w-]+(?:/[\w-]+)*) (-|[\w-]+(?:/[\w-]+)*\.in) ($result)\z}
         or die "Invalid case: $line";
     die "Duplicate case: $name" if $seen{$name}++;
     my $deviation = delete $known{$name};
     die "Remove stale deviation: $name" if defined $deviation && $deviation eq $standard;
     my $expected = $deviation // $standard;
-    my $input = $data eq '-' ? '' : read_bytes("$suite/$data");
+    my $input = $data eq '-' ? undef : "$suite/$data";
     my ($exit, $out, $err) = invoke($input, "$suite/$name.koko")->@*;
     my $status;
     if ($exit == 0 && $err eq '') {

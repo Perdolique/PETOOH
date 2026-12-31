@@ -9,7 +9,7 @@ const counts = { conforms: 0, known: 0, partial: 0, unexpected: 0 };
 
 function readTable(path, pattern) {
     const rows = new Map();
-    for (const line of readFileSync(path, 'utf8').trimEnd().split('\n')) {
+    for (const line of readFileSync(path, 'utf8').replace(/\n$/, '').split('\n')) {
         const match = pattern.exec(line);
         assert.ok(match, `Invalid row in ${path}: ${line}`);
         const [, name, ...fields] = match;
@@ -38,9 +38,9 @@ async function execute(source) {
     }
 }
 
-const cases = readTable('../tests/cases.txt', /^([\w/-]+) (-|[\w/-]+\.in) ((?:ok|syntax|runtime) (?:-|(?:[0-9A-F]{2})+))$/);
+const cases = readTable('../tests/cases.txt', /^([\w-]+(?:\/[\w-]+)*) (-|[\w-]+(?:\/[\w-]+)*\.in) ((?:ok|syntax|runtime) (?:-|(?:[0-9A-F]{2})+))$/);
 const deviations = existsSync('deviations.txt')
-    ? readTable('deviations.txt', /^([\w/-]+) ((?:ok|syntax|runtime) (?:-|(?:[0-9A-F]{2})+))$/)
+    ? readTable('deviations.txt', /^([\w-]+(?:\/[\w-]+)*) ((?:ok|syntax|runtime) (?:-|(?:[0-9A-F]{2})+))$/)
     : new Map();
 
 for (const name of deviations.keys()) {
@@ -54,6 +54,7 @@ for (const [name, [input, standard]] of cases) {
         const source = readFileSync(`../tests/${name}.koko`);
         if (input !== '-') readFileSync(`../tests/${input}`);
         if (!isUtf8(source)) {
+            assert.equal(standard, 'syntax -', 'Invalid UTF-8 must cause a syntax error');
             assert.equal(known, undefined, 'Cannot verify a deviation for invalid UTF-8');
             counts.partial++;
             t.skip('Not tested: the class receives text after SAP GUI has read the file');
@@ -76,7 +77,7 @@ for (const [name, [input, standard]] of cases) {
 }
 
 after(() => {
-    if (process.env.PETOOH_REPORT) {
+    if (process.env.PETOOH_REPORT && Object.values(counts).reduce((a, b) => a + b) === cases.size) {
         writeFileSync(process.env.PETOOH_REPORT, `${counts.conforms} ${counts.known} ${counts.partial} ${counts.unexpected}\n`);
     }
 });

@@ -100,8 +100,8 @@ class PetoocTest {
     }
 
     private static final Path SUITE = Path.of("../tests");
-    private static final Pattern CASE = Pattern.compile("([\\w/-]+) (-|[\\w/-]+\\.in) ((?:ok|syntax|runtime) (?:-|(?:[0-9A-F]{2})+))");
-    private static final Pattern DEVIATION = Pattern.compile("([\\w/-]+) ((?:ok|syntax|runtime) (?:-|(?:[0-9A-F]{2})+))");
+    private static final Pattern CASE = Pattern.compile("([\\w-]+(?:/[\\w-]+)*) (-|[\\w-]+(?:/[\\w-]+)*\\.in) ((?:ok|syntax|runtime) (?:-|(?:[0-9A-F]{2})+))");
+    private static final Pattern DEVIATION = Pattern.compile("([\\w-]+(?:/[\\w-]+)*) ((?:ok|syntax|runtime) (?:-|(?:[0-9A-F]{2})+))");
 
     @Test
     void checksSharedPrograms() throws Exception {

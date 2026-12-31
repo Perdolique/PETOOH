@@ -22,16 +22,18 @@ class PetoohTest extends munit.FunSuite:
     val command = Seq(java, "-jar", "target/petooh.jar") ++ args
     val builder = new ProcessBuilder(command*)
     input.foreach(file => builder.redirectInput(file.toFile))
-    val process = builder.start()
-    process.getOutputStream.close()
-    if !process.waitFor(Duration.ofSeconds(10)) then
-      process.destroyForcibly()
-      fail("The JAR did not exit within 10 seconds")
-    (
-      process.exitValue(),
-      process.getInputStream.readAllBytes(),
-      String(process.getErrorStream.readAllBytes(), UTF_8)
-    )
+    val out = Files.createTempFile("petooh", ".out")
+    val err = Files.createTempFile("petooh", ".err")
+    try
+      val process = builder.redirectOutput(out.toFile).redirectError(err.toFile).start()
+      process.getOutputStream.close()
+      if !process.waitFor(Duration.ofSeconds(10)) then
+        process.destroyForcibly().waitFor()
+        fail("The JAR did not exit within 10 seconds")
+      (process.exitValue(), Files.readAllBytes(out), Files.readString(err, UTF_8))
+    finally
+      Files.deleteIfExists(out)
+      Files.deleteIfExists(err)
 
   private def checkJar(args: String*)(status: Int, output: String, error: String): Unit =
     val (exit, bytes, stderr) = runJar(args, None)
@@ -69,8 +71,8 @@ class PetoohTest extends munit.FunSuite:
     val suite = Path.of("../tests")
     val deviations = Path.of("deviations.txt")
     val result = """((?:ok|syntax|runtime) (?:-|(?:[0-9A-F]{2})+))"""
-    val deviation = ("""([\w/-]+) """ + result).r
-    val program = ("""([\w/-]+) (-|[\w/-]+\.in) """ + result).r
+    val deviation = ("""([\w-]+(?:/[\w-]+)*) """ + result).r
+    val program = ("""([\w-]+(?:/[\w-]+)*) (-|[\w-]+(?:/[\w-]+)*\.in) """ + result).r
     val known = mutable.Map.empty[String, String]
     if Files.exists(deviations) then
       Files.readAllLines(deviations).asScala.foreach {

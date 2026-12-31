@@ -93,7 +93,7 @@ class CompilerTests(unittest.TestCase):
         deviations = Path(__file__).with_name("deviations.txt")
         if deviations.exists():
             for line in deviations.read_text("ascii").splitlines():
-                match = re.fullmatch(r"([\w/-]+) " + result, line)
+                match = re.fullmatch(r"([\w-]+(?:/[\w-]+)*) " + result, line)
                 self.assertIsNotNone(match, line)
                 name, value = match.groups()
                 self.assertNotIn(name, known)
@@ -102,7 +102,7 @@ class CompilerTests(unittest.TestCase):
         seen = set()
         conforms = differences = unexpected = 0
         for line in (suite / "cases.txt").read_text("ascii").splitlines():
-            match = re.fullmatch(r"([\w/-]+) (-|[\w/-]+\.in) " + result, line)
+            match = re.fullmatch(r"([\w-]+(?:/[\w-]+)*) (-|[\w-]+(?:/[\w-]+)*\.in) " + result, line)
             self.assertIsNotNone(match, line)
             name, data, standard = match.groups()
             self.assertNotIn(name, seen)
@@ -124,7 +124,8 @@ class CompilerTests(unittest.TestCase):
 
         self.assertTrue(seen, "Empty PETOOH test suite")
         self.assertFalse(known, f"Unknown deviations: {list(known)}")
-        if report := os.environ.get("PETOOH_REPORT"):
+        report = os.environ.get("PETOOH_REPORT")
+        if report and conforms + differences + unexpected == len(seen):
             Path(report).write_text(
                 f"{conforms} {differences} 0 {unexpected}\n", encoding="ascii"
             )

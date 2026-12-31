@@ -1,6 +1,7 @@
 use std::collections::{HashMap, HashSet};
 use std::fmt::Write;
 use std::fs::{self, File};
+use std::io::{self, Read};
 use std::path::Path;
 use std::process::{Command, Stdio};
 use std::time::{Duration, Instant};
@@ -8,16 +9,29 @@ use std::time::{Duration, Instant};
 fn run_case(suite: &Path, name: &str, input: &str) -> String {
     let stdin = match input {
         "-" => Stdio::null(),
-        file => Stdio::from(File::open(suite.join(file)).unwrap()),
+        file => {
+            let path = suite.join(file);
+            assert!(path.is_file(), "Invalid input file: {file}");
+            Stdio::from(File::open(path).unwrap())
+        }
     };
     let mut child = Command::new(env!("CARGO_BIN_EXE_koko"))
         .env_remove("LOG")
+        .env("RUST_LIB_BACKTRACE", "0")
         .arg(suite.join(format!("{name}.koko")))
         .stdin(stdin)
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
         .spawn()
         .expect("failed to start koko");
+    let mut stdout = child.stdout.take().unwrap();
+    let stderr = child.stderr.take().unwrap();
+    let out = std::thread::spawn(move || {
+        let mut bytes = Vec::new();
+        stdout.read_to_end(&mut bytes).unwrap();
+        bytes
+    });
+    let err = std::thread::spawn(move || io::read_to_string(stderr).unwrap());
     let start = Instant::now();
     while child.try_wait().unwrap().is_none() {
         if start.elapsed() > Duration::from_secs(10) {
@@ -27,9 +41,10 @@ fn run_case(suite: &Path, name: &str, input: &str) -> String {
         }
         std::thread::sleep(Duration::from_millis(5));
     }
-    let output = child.wait_with_output().unwrap();
-    let error = String::from_utf8_lossy(&output.stderr);
-    let status = match (output.status.code(), error.trim()) {
+    let exit = child.wait().unwrap();
+    let output = out.join().unwrap();
+    let error = err.join().unwrap();
+    let status = match (exit.code(), error.trim()) {
         (Some(0), "") => "ok",
         (Some(1), "Error: cannot move left of the first cell") => "runtime",
         (Some(1), message)
@@ -40,16 +55,25 @@ fn run_case(suite: &Path, name: &str, input: &str) -> String {
         {
             "syntax"
         }
-        _ => panic!("{name} failed: {output:?}"),
+        _ => panic!("{name} failed ({exit}): {error}"),
     };
     let mut result = format!("{status} ");
-    if output.stdout.is_empty() {
+    if output.is_empty() {
         result.push('-');
     }
-    for byte in output.stdout {
+    for byte in output {
         write!(result, "{byte:02X}").unwrap();
     }
     result
+}
+
+fn valid_name(name: &str) -> bool {
+    name.split('/').all(|part| {
+        !part.is_empty()
+            && part
+                .bytes()
+                .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'_' | b'-'))
+    })
 }
 
 fn fields<const N: usize>(line: &str) -> [&str; N] {
@@ -58,6 +82,7 @@ fn fields<const N: usize>(line: &str) -> [&str; N] {
         .collect::<Vec<_>>()
         .try_into()
         .expect("bad row");
+    assert!(valid_name(row[0]), "{line}");
     assert!(matches!(row[N - 2], "ok" | "syntax" | "runtime"), "{line}");
     let hex = row[N - 1];
     assert!(
@@ -89,6 +114,10 @@ fn shared_programs() {
     let (mut conforms, mut differences, mut unexpected) = (0, 0, 0);
     for line in cases.lines() {
         let [name, input, status, output] = fields(line);
+        assert!(
+            input == "-" || input.strip_suffix(".in").is_some_and(valid_name),
+            "{line}"
+        );
         assert!(seen.insert(name), "Duplicate case: {name}");
         let standard = format!("{status} {output}");
         let deviation = known.remove(name);

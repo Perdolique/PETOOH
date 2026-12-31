@@ -10,7 +10,7 @@ const counts = { conforms: 0, known: 0, unexpected: 0 };
 
 function readTable(path, pattern) {
     const rows = new Map();
-    for (const line of readFileSync(path, 'utf8').trimEnd().split('\n')) {
+    for (const line of readFileSync(path, 'utf8').replace(/\n$/, '').split('\n')) {
         const match = pattern.exec(line);
         assert.ok(match, `Invalid row in ${path}: ${line}`);
         const [, name, ...fields] = match;
@@ -41,9 +41,9 @@ function run(name, input) {
     return status + ' ' + (child.stdout.toString('hex').toUpperCase() || '-');
 }
 
-const cases = readTable(join(suite, 'cases.txt'), /^([\w/-]+) (-|[\w/-]+\.in) ((?:ok|syntax|runtime) (?:-|(?:[0-9A-F]{2})+))$/);
+const cases = readTable(join(suite, 'cases.txt'), /^([\w-]+(?:\/[\w-]+)*) (-|[\w-]+(?:\/[\w-]+)*\.in) ((?:ok|syntax|runtime) (?:-|(?:[0-9A-F]{2})+))$/);
 const deviations = existsSync(differences)
-    ? readTable(differences, /^([\w/-]+) ((?:ok|syntax|runtime) (?:-|(?:[0-9A-F]{2})+))$/)
+    ? readTable(differences, /^([\w-]+(?:\/[\w-]+)*) ((?:ok|syntax|runtime) (?:-|(?:[0-9A-F]{2})+))$/)
     : new Map();
 
 for (const name of deviations.keys()) {
@@ -65,7 +65,7 @@ for (const [name, [input, standard]] of cases) {
 }
 
 after(() => {
-    if (process.env.PETOOH_REPORT) {
+    if (process.env.PETOOH_REPORT && Object.values(counts).reduce((a, b) => a + b) === cases.size) {
         writeFileSync(process.env.PETOOH_REPORT, `${counts.conforms} ${counts.known} 0 ${counts.unexpected}\n`);
     }
 });

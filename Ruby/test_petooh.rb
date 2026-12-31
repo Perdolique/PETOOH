@@ -1,7 +1,6 @@
 # frozen_string_literal: true
 
 require "minitest/autorun"
-require "open3"
 require "tempfile"
 require_relative "petooh"
 
@@ -17,7 +16,7 @@ class PetoohTest < Minitest::Test
     known = {}
     if File.exist?(deviations)
       File.foreach(deviations, chomp: true) do |line|
-        row = %r{\A([\w/-]+) (#{result})\z}.match(line)
+        row = %r{\A([\w-]+(?:/[\w-]+)*) (#{result})\z}.match(line)
         refute_nil row, "Invalid deviation: #{line}"
         name, value = row.captures
         refute known.key?(name), "Duplicate deviation: #{name}"
@@ -29,7 +28,7 @@ class PetoohTest < Minitest::Test
     conforms = differences = 0
     unexpected = []
     File.foreach(File.join(suite, "cases.txt"), chomp: true) do |line|
-      row = %r{\A([\w/-]+) (-|[\w/-]+\.in) (#{result})\z}.match(line)
+      row = %r{\A([\w-]+(?:/[\w-]+)*) (-|[\w-]+(?:/[\w-]+)*\.in) (#{result})\z}.match(line)
       refute_nil row, "Invalid case: #{line}"
       name, input, standard = row.captures
       refute seen.key?(name), "Duplicate case: #{name}"
@@ -37,7 +36,8 @@ class PetoohTest < Minitest::Test
       deviation = known.delete(name)
       refute_equal standard, deviation, "Remove stale deviation: #{name}"
       expected = deviation || standard
-      data = input == "-" ? "".b : File.binread(File.join(suite, input))
+      data = input == "-" ? File::NULL : File.join(suite, input)
+      assert File.file?(data), "Invalid input file: #{data}" unless input == "-"
       stdout, stderr, status = run_cli(File.join(suite, "#{name}.koko"), input: data)
       outcome = case [status.exitstatus, stderr]
                 in [0, ""] then "ok"
@@ -176,15 +176,18 @@ class PetoohTest < Minitest::Test
     end
   end
 
-  def run_cli(*args, input: "".b)
-    Open3.popen3(RbConfig.ruby, "-w", SCRIPT, *args) do |stdin, stdout, stderr, child|
-      stdin.binmode.write(input)
-      stdin.close
-      unless child.join(10)
-        Process.kill("KILL", child.pid)
-        flunk "CLI timed out: #{args}"
+  def run_cli(*args, input: File::NULL)
+    Tempfile.create("stdout") do |stdout|
+      Tempfile.create("stderr") do |stderr|
+        pid = Process.spawn(RbConfig.ruby, "-w", SCRIPT, *args, in: input, out: stdout, err: stderr)
+        child = Process.detach(pid)
+        unless child.join(10)
+          Process.kill("KILL", pid)
+          child.join
+          flunk "CLI timed out: #{args}"
+        end
+        [File.binread(stdout.path), File.binread(stderr.path), child.value]
       end
-      [stdout.binmode.read, stderr.binmode.read, child.value]
     end
   end
 

@@ -68,7 +68,7 @@ func TestConformance(t *testing.T) {
 	if err != nil && !errors.Is(err, os.ErrNotExist) {
 		t.Fatal(err)
 	}
-	deviation := regexp.MustCompile(`^([\w/-]+) ` + resultPattern + "$")
+	deviation := regexp.MustCompile(`^([\w-]+(?:/[\w-]+)*) ` + resultPattern + "$")
 	for line := range strings.Lines(string(deviations)) {
 		row := deviation.FindStringSubmatch(strings.TrimRight(line, "\r\n"))
 		if row == nil || known[row[1]] != "" {
@@ -83,7 +83,7 @@ func TestConformance(t *testing.T) {
 	}
 	seen := make(map[string]bool)
 	var conforms, differences, unexpected int
-	program := regexp.MustCompile(`^([\w/-]+) (-|[\w/-]+\.in) ` + resultPattern + "$")
+	program := regexp.MustCompile(`^([\w-]+(?:/[\w-]+)*) (-|[\w-]+(?:/[\w-]+)*\.in) ` + resultPattern + "$")
 	for line := range strings.Lines(string(cases)) {
 		row := program.FindStringSubmatch(strings.TrimRight(line, "\r\n"))
 		if row == nil || seen[row[1]] {

@@ -104,11 +104,15 @@ let private runBytes (input: byte array) args =
         let copy = child.StandardOutput.BaseStream.CopyToAsync(output)
         let error = child.StandardError.ReadToEndAsync()
 
+        let sendInput =
+            task {
+                do! child.StandardInput.BaseStream.WriteAsync(input, 0, input.Length)
+                child.StandardInput.Close()
+            }
+
         try
-            do! child.StandardInput.BaseStream.WriteAsync(input, 0, input.Length)
-            child.StandardInput.Close()
-            do! child.WaitForExitAsync().WaitAsync(TimeSpan.FromSeconds(10.))
-            do! copy
+            let work = Task.WhenAll(sendInput, child.WaitForExitAsync(), copy, error)
+            do! work.WaitAsync(TimeSpan.FromSeconds(10.))
         finally
             if not child.HasExited then
                 child.Kill()
@@ -141,7 +145,7 @@ type CommandLineTests() =
 
             if File.Exists deviations then
                 for line in File.ReadLines deviations do
-                    let row = Regex.Match(line, @"^([\w/-]+) " + result)
+                    let row = Regex.Match(line, @"^([\w-]+(?:/[\w-]+)*) " + result)
                     Assert.IsTrue(row.Success, line)
                     Assert.IsTrue(known.TryAdd(row.Groups[1].Value, row.Groups[2].Value), line)
 
@@ -151,7 +155,7 @@ type CommandLineTests() =
             let mutable differences = 0
 
             for line in File.ReadLines(Path.Combine(suite, "cases.txt")) do
-                let row = Regex.Match(line, @"^([\w/-]+) (-|[\w/-]+\.in) " + result)
+                let row = Regex.Match(line, @"^([\w-]+(?:/[\w-]+)*) (-|[\w-]+(?:/[\w-]+)*\.in) " + result)
                 Assert.IsTrue(row.Success, line)
                 let name = row.Groups[1].Value
                 let input = row.Groups[2].Value

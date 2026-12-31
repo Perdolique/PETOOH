@@ -33,12 +33,16 @@ public sealed class CommandLineTests
         using var output = new MemoryStream();
         var copy = process.StandardOutput.BaseStream.CopyToAsync(output);
         var error = process.StandardError.ReadToEndAsync();
-        try
+        async Task SendInput()
         {
             await process.StandardInput.BaseStream.WriteAsync(input);
             process.StandardInput.Close();
-            await process.WaitForExitAsync().WaitAsync(TimeSpan.FromSeconds(10));
-            await copy;
+        }
+
+        try
+        {
+            await Task.WhenAll(SendInput(), process.WaitForExitAsync(), copy, error)
+                .WaitAsync(TimeSpan.FromSeconds(10));
         }
         finally
         {
@@ -59,7 +63,7 @@ public sealed class CommandLineTests
         {
             foreach (var line in File.ReadLines(deviations))
             {
-                var row = Regex.Match(line, @"^([\w/-]+) " + result + "$");
+                var row = Regex.Match(line, @"^([\w-]+(?:/[\w-]+)*) " + result + "$");
                 Assert.IsTrue(row.Success, line);
                 Assert.IsTrue(known.TryAdd(row.Groups[1].Value, row.Groups[2].Value), line);
             }
@@ -70,7 +74,7 @@ public sealed class CommandLineTests
         int conforms = 0, differences = 0;
         foreach (var line in File.ReadLines(Path.Combine(suite, "cases.txt")))
         {
-            var row = Regex.Match(line, @"^([\w/-]+) (-|[\w/-]+\.in) " + result + "$");
+            var row = Regex.Match(line, @"^([\w-]+(?:/[\w-]+)*) (-|[\w-]+(?:/[\w-]+)*\.in) " + result + "$");
             Assert.IsTrue(row.Success, line);
             var name = row.Groups[1].Value;
             var input = row.Groups[2].Value;

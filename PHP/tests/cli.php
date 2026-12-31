@@ -2,26 +2,31 @@
 
 declare(strict_types=1);
 
-function run(array|string $input, string $data = ''): array
+function run(array|string $input, ?string $data = null): array
 {
     $arguments = is_string($input) ? ['php://stdin'] : $input;
+    if ($data !== null && !is_file($data)) {
+        throw new RuntimeException("Invalid input file: $data");
+    }
+    $stdin = $data === null ? ['pipe', 'r'] : ['file', $data, 'rb'];
     $process = proc_open(
         [
             PHP_BINARY, '-n', '-d', 'error_reporting=-1', '-d', 'display_errors=stderr',
             '-d', 'max_execution_time=15', __DIR__ . '/../petooh.php', ...$arguments,
         ],
-        [0 => ['pipe', 'r'], 1 => ['pipe', 'w'], 2 => ['pipe', 'w']],
+        [0 => $stdin, 1 => ['pipe', 'w'], 2 => ['pipe', 'w']],
         $pipes,
     );
     if (!is_resource($process)) {
         throw new RuntimeException('Cannot start the PHP interpreter');
     }
 
-    $stdin = is_string($input) ? $input : $data;
-    if ($stdin !== '' && fwrite($pipes[0], $stdin) !== strlen($stdin)) {
-        throw new RuntimeException('Cannot write the test input');
+    if (isset($pipes[0])) {
+        if (is_string($input) && fwrite($pipes[0], $input) !== strlen($input)) {
+            throw new RuntimeException('Cannot write the test input');
+        }
+        fclose($pipes[0]);
     }
-    fclose($pipes[0]);
     $stdout = stream_get_contents($pipes[1]);
     $stderr = stream_get_contents($pipes[2]);
     fclose($pipes[1]);
@@ -76,7 +81,7 @@ if (file_exists($deviations)) {
         throw new RuntimeException("Cannot read $deviations");
     }
     foreach ($rows as $row) {
-        if (!preg_match("~^([\\w/-]+) $result$~", $row, $fields) || isset($known[$fields[1]])) {
+        if (!preg_match("~^([\\w-]+(?:/[\\w-]+)*) $result$~", $row, $fields) || isset($known[$fields[1]])) {
             throw new RuntimeException("Invalid or duplicate deviation: $row");
         }
         $known[$fields[1]] = $fields[2];
@@ -90,7 +95,7 @@ if (!$cases) {
 $seen = [];
 $conforms = $differences = $unexpected = 0;
 foreach ($cases as $row) {
-    if (!preg_match("~^([\\w/-]+) (-|[\\w/-]+\\.in) $result$~", $row, $fields)) {
+    if (!preg_match("~^([\\w-]+(?:/[\\w-]+)*) (-|[\\w-]+(?:/[\\w-]+)*\\.in) $result$~", $row, $fields)) {
         throw new RuntimeException("Invalid case: $row");
     }
     [, $name, $input, $standard] = $fields;
@@ -104,10 +109,7 @@ foreach ($cases as $row) {
     $expected = $known[$name] ?? $standard;
     unset($known[$name]);
 
-    $data = $input === '-' ? '' : file_get_contents("$suite/$input");
-    if ($data === false) {
-        throw new RuntimeException("Cannot read $input");
-    }
+    $data = $input === '-' ? null : "$suite/$input";
     [$exit, $stdout, $stderr] = run(["$suite/$name.koko"], $data);
     $status = match (true) {
         $exit === 0 && $stderr === '' => 'ok',

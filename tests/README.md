@@ -12,7 +12,7 @@ syntax/unclosed - syntax -
 errors/left-after-output - runtime 00
 ```
 
-1. The name is the path from this directory without `.koko`. Use a unique name.
+1. The name is the path from this directory without `.koko`. Use a unique name. Separate the parts of each path with a single slash. Use letters, digits, underscores and hyphens within each part.
 2. Give the path to the input bytes in a `.in` file, or `-` for empty input. The program itself is a separate file.
 3. Use `ok` for success, `syntax` for rejection before execution or `runtime` for failure during execution. For a compiler, run the program it builds. A broken build or a timeout fails the test.
 4. Write the entire output as pairs of upper-case hex digits. Use `-` for silence. In the last example the rooster writes one zero byte before stepping off the tape. Keep diagnostics separate from output.

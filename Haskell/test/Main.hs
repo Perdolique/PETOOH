@@ -5,8 +5,8 @@ module Main (main) where
 import Control.Monad (forM, forM_, unless, when)
 import Data.ByteString (ByteString)
 import Data.ByteString qualified as BS
-import Data.Char (isHexDigit, isLower)
-import Data.List (isPrefixOf, nub)
+import Data.Char (isAlphaNum, isAscii, isHexDigit, isLower)
+import Data.List (isInfixOf, isPrefixOf, isSuffixOf, nub)
 import Data.Maybe (fromMaybe, isJust)
 import System.Environment (lookupEnv)
 import System.Exit (ExitCode (..), die)
@@ -60,11 +60,20 @@ readTable table file = do
     pure entries
   where
     parseRow row = case (table, words row) of
+        (_, fields) | unwords fields /= row -> invalid
         (Cases, [name, input, status, output]) -> entry name input status output
         (Deviations, [name, status, output]) -> entry name "-" status output
-        _ -> die ("Invalid row in " ++ file ++ ": " ++ row)
+        _ -> invalid
+      where
+        invalid = die ("Invalid row in " ++ file ++ ": " ++ row)
+    validName name = not (null name) && all validChar name
+        && not ("/" `isPrefixOf` name || "/" `isSuffixOf` name || "//" `isInfixOf` name)
+    validChar c = (isAscii c && isAlphaNum c) || c `elem` ("_-/" :: String)
+    validInput "-" = True
+    validInput path = ".in" `isSuffixOf` path && validName (take (length path - 3) path)
     entry name input status output = do
         let hex digit = isHexDigit digit && not (isLower digit)
+        unless (validName name && validInput input) $ die ("Invalid path in " ++ file ++ ": " ++ name)
         unless (status `elem` ["ok", "syntax", "runtime"]
                 && (output == "-" || (even (length output) && all hex output))) $
             die ("Invalid result for " ++ name)
