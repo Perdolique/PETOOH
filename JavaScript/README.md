@@ -38,3 +38,9 @@ try {
 `listen(error, chunk)` joins text chunks into one program. A call can span chunks. A source error discards the chunks and rethrows the original error.
 
 `told(input)` takes a `Uint8Array` of feed and returns a `Uint8Array` of output. Omit the input for an empty feed. Each run starts at cell 0 with 65,536 empty nests. It consumes the program even if it fails. A syntax error leaves `error.output` empty. A run-time error keeps the bytes the chick has already crowed in `error.output`.
+
+## Follow one call at a time
+
+The [Playground](../playground/) uses the named export `Machine`. With `new Machine(source, onCommand)`, the optional callback gets the start and end of each recognised call, including calls before a syntax error. Both offsets count UTF-16 code units from zero. The end is exclusive, so the two calls in `KoKo` cover `[0, 2)` and `[2, 4)`. A syntax error has an `offset` in the same source string.
+
+While `machine.pc < machine.commands.length`, call `machine.step(readByte, writeByte)` to run one command. Return zero from `readByte()` at the end of the feed. Each `writeByte(byte)` receives one byte. After a step, `machine.pc` points to the next call and `machine.cells[machine.pointer]` holds the byte in the current nest.

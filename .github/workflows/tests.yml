@@ -1,13 +1,16 @@
 name: Implementation tests
 
-on: pull_request
+on:
+  pull_request:
+  push:
+    branches: [master]
 
 permissions:
   contents: read
 
 concurrency:
-  group: implementation-tests-${{ github.event.pull_request.number }}
-  cancel-in-progress: true
+  group: implementation-tests-${{ github.event_name }}-${{ github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
   changes:
@@ -16,16 +19,17 @@ jobs:
     outputs:
       projects: ${{ steps.select.outputs.projects }}
       cases: ${{ steps.select.outputs.cases }}
+      playground: ${{ steps.select.outputs.playground }}
     steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/checkout@v7.0.1
         with:
           persist-credentials: false
           fetch-depth: 0
       - id: select
         shell: python
         env:
-          BASE: ${{ github.event.pull_request.base.sha }}
-          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+          BASE: ${{ github.event.pull_request.base.sha || github.event.before }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
         run: |
           import json
           import os
@@ -39,18 +43,30 @@ jobs:
           }
           tree = subprocess.check_output(["git", "ls-tree", "-d", "--name-only", "-z", "HEAD"])
           folders = {os.fsdecode(name) for name in tree.split(b"\0") if name}
-          birds = folders - {".github", "examples", "tests"}
+          birds = folders - {".github", "examples", "playground", "tests"}
           if birds - projects:
               raise SystemExit(f"Add tests and a CI job for each new bird or list its folder as shared: {sorted(birds - projects)}")
           if projects - birds:
               raise SystemExit(f"Missing implementation folders: {sorted(projects - birds)}")
 
-          revision = os.environ["BASE"] + "..." + os.environ["HEAD_SHA"]
-          diff = subprocess.check_output(["git", "diff", "--name-only", "--no-renames", "-z", revision])
+          push = os.environ["GITHUB_EVENT_NAME"] == "push"
+          base = os.environ["BASE"]
           selected = set()
+          playground = push
+          if push and (not base.strip("0") or subprocess.run(
+              ["git", "cat-file", "-e", base + "^{commit}"], stderr=subprocess.DEVNULL
+          ).returncode):
+              print("The last commit on master is unavailable. Checking the whole flock.")
+              selected.update(projects)
+              diff = b""
+          else:
+              revision = base + (".." if push else "...") + os.environ["HEAD_SHA"]
+              diff = subprocess.check_output(["git", "diff", "--name-only", "--no-renames", "-z", revision])
           for entry in diff.split(b"\0"):
               path = os.fsdecode(entry)
-              if path in {".github/workflows/tests.yml", ".gitattributes"}:
+              if path.startswith("playground/"):
+                  playground = True
+              elif path in {".github/workflows/tests.yml", ".github/workflows/actions.lock", ".gitattributes"}:
                   selected.update(projects)
               elif path == "test.koko":
                   selected.update(projects - {"ABAP"})
@@ -73,6 +89,7 @@ jobs:
           with open(os.environ["GITHUB_OUTPUT"], "a") as out:
               print(f"cases={len(cases)}", file=out)
               print("projects=" + json.dumps(sorted(selected)), file=out)
+              print("playground=" + json.dumps(playground or "JavaScript" in selected), file=out)
 
   abap:
     name: 'ABAP'
@@ -87,11 +104,11 @@ jobs:
         working-directory: 'ABAP'
     steps:
       - &checkout
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        uses: actions/checkout@v7.0.1
         with:
           persist-credentials: false
       - &setup-node
-        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        uses: actions/setup-node@v7.2.0
         with:
           node-version-file: JavaScript/.node-version
           package-manager-cache: false
@@ -133,11 +150,11 @@ jobs:
     steps:
       - *checkout
       - &setup-java
-        uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
+        uses: actions/setup-java@v6.3.0
         with:
           distribution: temurin
           java-version: '27'
-      - uses: DeLaGuardo/setup-clojure@904f30e4c15ed93873427f018aac3de830a2f04a # 13.8.0
+      - uses: DeLaGuardo/setup-clojure@13.8.0
         with:
           cli: '1.12.8.1691'
       - env: *report-env
@@ -156,7 +173,7 @@ jobs:
         working-directory: 'CSharp'
     steps:
       - *checkout
-      - uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
+      - uses: actions/setup-dotnet@v6.1.0
         with:
           global-json-file: CSharp/global.json
       - &dotnet-test
@@ -176,7 +193,7 @@ jobs:
         working-directory: 'CSharpWithDebug'
     steps:
       - *checkout
-      - uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
+      - uses: actions/setup-dotnet@v6.1.0
         with:
           global-json-file: CSharpWithDebug/global.json
       - *dotnet-test
@@ -194,7 +211,7 @@ jobs:
         working-directory: 'F#'
     steps:
       - *checkout
-      - uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
+      - uses: actions/setup-dotnet@v6.1.0
         with:
           global-json-file: F#/global.json
       - *dotnet-test
@@ -212,7 +229,7 @@ jobs:
         working-directory: 'Go'
     steps:
       - *checkout
-      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+      - uses: actions/setup-go@v7.1.0
         with:
           go-version-file: Go/go.mod
           cache: false
@@ -235,11 +252,11 @@ jobs:
     steps:
       - *checkout
       - name: Cache GHC
-        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        uses: actions/cache@v6.1.0
         with:
           path: /usr/local/.ghcup/ghc/${{ env.GHC_VERSION }}
           key: ghc-ubuntu-24.04-${{ runner.arch }}-${{ env.GHC_VERSION }}
-      - uses: haskell-actions/setup@9f3ac506801e8cf9661c4418b85eac599d33e426 # v2.13.1
+      - uses: haskell-actions/setup@v2.13.1
         with:
           ghc-version: ${{ env.GHC_VERSION }}
           cabal-version: '3.18.2.0'
@@ -364,7 +381,7 @@ jobs:
         working-directory: 'Python'
     steps:
       - *checkout
-      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+      - uses: actions/setup-python@v7.1.0
         with:
           python-version-file: Python/.python-version
       - &python-test
@@ -422,7 +439,7 @@ jobs:
     steps:
       - *checkout
       - *setup-java
-      - uses: sbt/setup-sbt@9491e4c02f17d1c7117b88ca1d882a6eb61c1895 # v1.6.1
+      - uses: sbt/setup-sbt@v1.6.1
       - env: *report-env
         run: sbt testFull
       - *collect
@@ -439,7 +456,7 @@ jobs:
         working-directory: 'win-compiler'
     steps:
       - *checkout
-      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+      - uses: actions/setup-python@v7.1.0
         with:
           python-version-file: win-compiler/.python-version
       - name: Install FASM 1.73.35
@@ -456,10 +473,51 @@ jobs:
       - *python-test
       - *collect
 
+  playground:
+    name: PETOOH Playground
+    needs: changes
+    if: needs.changes.outputs.playground == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    defaults: &playground-directory
+      run:
+        working-directory: playground
+    outputs:
+      build: ${{ steps.bundle.outputs.artifact-id }}
+    steps:
+      - *checkout
+      - *setup-node
+      - &install-playground
+        name: Install the Playground tools
+        run: |
+          npm install --global "$(node -p "require('./package.json').packageManager")"
+          pnpm install --frozen-lockfile
+      - run: pnpm run browsers
+      - run: pnpm run check
+      - &browser-report
+        name: Keep the browser report on failure
+        if: failure()
+        uses: actions/upload-artifact@v7.0.2
+        with:
+          name: playwright-${{ github.job }}-${{ github.run_attempt }}
+          path: playground/playwright-report/
+          if-no-files-found: ignore
+          retention-days: 1
+      - id: bundle
+        if: github.repository == 'Perdolique/PETOOH' && github.event_name == 'push' && github.ref == 'refs/heads/master'
+        uses: actions/upload-artifact@v7.0.2
+        with:
+          name: playground-${{ github.run_attempt }}
+          path: playground/.cloudflare/output/v1/
+          include-hidden-files: true
+          if-no-files-found: error
+          retention-days: 1
+
   conformance:
     name: PETOOH conformance
     needs:
       - changes
+      - playground
       - abap
       - clojure
       - csharp
@@ -499,7 +557,8 @@ jobs:
           selection = jobs["changes"]["outputs"]
           total = int(selection["cases"])
           projects = json.loads(selection["projects"])
-          if total < 1 or not isinstance(projects, list):
+          playground = selection.get("playground")
+          if total < 1 or not isinstance(projects, list) or playground not in {"true", "false"}:
               raise SystemExit("Invalid test selection.")
           ids = {"CSharpWithDebug": "csharp-with-debug", "F#": "fsharp"}
 
@@ -519,11 +578,15 @@ jobs:
           failed = False
           with open(os.environ["GITHUB_STEP_SUMMARY"], "a", encoding="utf-8") as out:
               print("## PETOOH conformance 🐓\n", file=out)
+              if playground == "true":
+                  site = jobs.get("playground", {}).get("result", "missing")
+                  print(f"Playground — {site}\n", file=out)
+                  failed = site != "success"
               if not projects:
-                  print("No changes affect the flock.", file=out)
-                  raise SystemExit(0)
-              print("| Implementation | Passed | Status |", file=out)
-              print("| --- | ---: | --- |", file=out)
+                  print("No interpreter changes to check.", file=out)
+              else:
+                  print("| Implementation | Passed | Status |", file=out)
+                  print("| --- | ---: | --- |", file=out)
               for project in projects:
                   score, status = result(jobs.get(ids.get(project, project.lower()), {}))
                   failed |= status != "success"
@@ -533,3 +596,45 @@ jobs:
 
           if failed:
               raise SystemExit("Check the conformance table for failed jobs or incomplete results.")
+
+  publish:
+    name: Publish PETOOH Playground
+    needs: [conformance, playground]
+    if: >-
+      !cancelled() && github.repository == 'Perdolique/PETOOH' &&
+      github.event_name == 'push' && github.ref == 'refs/heads/master' &&
+      needs.conformance.result == 'success' && needs.playground.result == 'success' &&
+      needs.playground.outputs.build != ''
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    defaults: *playground-directory
+    environment:
+      name: playground
+      deployment: false
+    concurrency:
+      group: petooh-playground-production
+      queue: max
+    steps:
+      - *checkout
+      - *setup-node
+      - *install-playground
+      - run: pnpm run browser:smoke
+      - uses: actions/download-artifact@v8.0.2
+        with:
+          artifact-ids: ${{ needs.playground.outputs.build }}
+          path: playground/.cloudflare/output/v1/
+      - name: Publish the checked files
+        id: release
+        run: pnpm run deploy
+        env:
+          GH_TOKEN: ${{ github.token }}
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+      - name: Check the rooster on the live site
+        if: steps.release.outputs.published == 'true'
+        run: |
+          pnpm run test:browser release.spec.ts --project chromium
+          echo "Published and checked $GITHUB_SHA on [petooh.perd.dev](https://petooh.perd.dev)." >> "$GITHUB_STEP_SUMMARY"
+        env:
+          PETOOH_LIVE: 'true'
+      - *browser-report

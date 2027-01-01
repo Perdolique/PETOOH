@@ -1,0 +1,12 @@
+{
+  "$schema": "./node_modules/oxlint/configuration_schema.json",
+  "plugins": ["typescript", "vue", "oxc", "unicorn"],
+  "categories": { "correctness": "error" },
+  "rules": {
+    "typescript/no-explicit-any": "error",
+    "typescript/consistent-type-imports": "error",
+    "no-debugger": "error",
+    "no-console": ["error", { "allow": ["error", "warn"] }]
+  },
+  "ignorePatterns": ["dist", ".cloudflare", ".wrangler", "test-results", "playwright-report"]
+}

@@ -20,6 +20,20 @@ test('commands can span chunks but cannot contain separators', () => {
     assert.throws(() => run('Kud-ah'), SyntaxError);
 });
 
+test('reports separate command ranges in the original source for the debugger', () => {
+    const ranges = [];
+    const machine = new Machine('\uFEFFKoKo-\r\nKudah Kudkud', (from, to) => ranges.push([from, to]));
+    assert.deepEqual(ranges, [[1, 3], [3, 5], [8, 13], [14, 17], [17, 20]]);
+    assert.deepEqual(machine.commands, ['Ko', 'Ko', 'Kudah', 'Kud', 'kud']);
+    assert.equal(machine.jumps.get(3), 4);
+});
+
+test('locates invalid text and the unmatched call, even inside a skipped loop', () => {
+    for (const [source, offset] of [['Ko  K', 4], ['Ko-kud', 3], ['Kud Kud Ko', 4], ['Kud ? kud', 4]]) {
+        assert.throws(() => new Machine(source), { name: 'SyntaxError', offset });
+    }
+});
+
 test('executes a loop closed at the end of input', () => {
     const source = 'Ko Kud Kudah ' + 'Ko'.repeat(65) + ' Kukarek kudah kO kud';
     assert.deepEqual(run(source), Uint8Array.of(65));

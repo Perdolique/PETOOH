@@ -1,0 +1,41 @@
+{
+  "name": "petooh-playground",
+  "private": true,
+  "type": "module",
+  "packageManager": "pnpm@12.31.0",
+  "scripts": {
+    "dev": "vite",
+    "build": "cf build",
+    "preview": "vite preview --outDir .cloudflare/output/v1/workers/default/assets",
+    "typecheck": "vue-tsc --noEmit",
+    "lint": "oxlint",
+    "test": "vitest run",
+    "browsers": "playwright install --with-deps chromium firefox webkit",
+    "browser:smoke": "playwright install --with-deps chromium",
+    "test:browser": "playwright test",
+    "check": "pnpm run typecheck && pnpm run lint && pnpm test && pnpm run build && pnpm run test:browser && cf workers versions create --prebuilt --dry-run",
+    "deploy": "node deploy.ts"
+  },
+  "dependencies": {
+    "@codemirror/autocomplete": "6.20.4",
+    "@codemirror/commands": "6.11.2",
+    "@codemirror/search": "6.7.3",
+    "@codemirror/state": "6.7.6",
+    "@codemirror/view": "6.44.5",
+    "@fontsource-variable/onest": "6.0.2",
+    "valibot": "1.6.0",
+    "vue": "3.5.48"
+  },
+  "devDependencies": {
+    "@cloudflare/vite-plugin": "2.2.3",
+    "@playwright/test": "1.66.1",
+    "@types/node": "26.6.12",
+    "@vitejs/plugin-vue": "6.1.2",
+    "cf": "1.4.0",
+    "oxlint": "1.100.0",
+    "typescript": "6.0.3",
+    "vite": "8.4.6",
+    "vitest": "5.1.2",
+    "vue-tsc": "3.4.5"
+  }
+}

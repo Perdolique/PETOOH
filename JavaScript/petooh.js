@@ -1,4 +1,10 @@
-function parse(source) {
+function syntaxError(message, index, offset) {
+    const error = new SyntaxError(`${message} at instruction ${index + 1}`);
+    error.offset = offset;
+    return error;
+}
+
+function parse(source, onCommand) {
     const token = /([ \t\r\n-]+)|Kudah|kudah|Kukarek|kukarek|Ko|kO|Kud|kud/y;
     const commands = [];
     const openings = [];
@@ -7,31 +13,38 @@ function parse(source) {
     token.lastIndex = source.startsWith('\uFEFF') ? 1 : 0;
     while (token.lastIndex < source.length) {
         const index = commands.length;
+        const offset = token.lastIndex;
         const match = token.exec(source);
-        if (!match) throw new SyntaxError(`Invalid command at instruction ${index + 1}`);
+        if (!match) throw syntaxError('Invalid command', index, offset);
         const [command, gap] = match;
         if (gap) continue;
 
+        onCommand?.(offset, token.lastIndex);
         if (command === 'Kud') {
-            openings.push(index);
+            openings.push({ index, offset });
         } else if (command === 'kud') {
             const start = openings.pop();
-            if (start === undefined) throw new SyntaxError(`Unexpected kud at instruction ${index + 1}`);
-            jumps.set(start, index);
-            jumps.set(index, start);
+            if (!start) throw syntaxError('Unexpected kud', index, offset);
+            jumps.set(start.index, index);
+            jumps.set(index, start.index);
         }
         commands.push(command);
     }
 
     if (openings.length) {
-        throw new SyntaxError(`Unmatched Kud at instruction ${openings.at(-1) + 1}`);
+        const { index, offset } = openings.at(-1);
+        throw syntaxError('Unmatched Kud', index, offset);
     }
     return { commands, jumps };
 }
 
 export class Machine {
-    constructor(source) {
-        const { commands, jumps } = parse(source);
+    /**
+     * @param {string} source
+     * @param {(from: number, to: number) => void} [onCommand]
+     */
+    constructor(source, onCommand) {
+        const { commands, jumps } = parse(source, onCommand);
         this.commands = commands;
         this.jumps = jumps;
         this.cells = new Uint8Array(65_536);
