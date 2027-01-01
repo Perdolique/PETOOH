@@ -1,6 +1,6 @@
 # PETOOH Playground 🐓
 
-The rooster draws his portrait on the first visit. The editor keeps one draft in the browser, including the input. Choosing an example replaces both. Undo brings them back together. Opening a shared link also replaces the draft, without running it. Anyone with the full link can read the code and any input you include.
+In the [PETOOH Playground](https://petooh.perd.dev/), the rooster draws his portrait on the first visit. The editor keeps one draft in the browser, including the input. Choosing an example replaces both. Undo brings them back together. Opening a shared link also replaces the draft, without running it. Anyone with the full link can read the code and any input you include.
 
 ## Run locally
 

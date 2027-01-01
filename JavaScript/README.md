@@ -41,6 +41,6 @@ try {
 
 ## Follow one call at a time
 
-The [Playground](../playground/) uses the named export `Machine`. With `new Machine(source, onCommand)`, the optional callback gets the start and end of each recognised call, including calls before a syntax error. Both offsets count UTF-16 code units from zero. The end is exclusive, so the two calls in `KoKo` cover `[0, 2)` and `[2, 4)`. A syntax error has an `offset` in the same source string.
+The [Playground](https://petooh.perd.dev/) uses the named export `Machine`. With `new Machine(source, onCommand)`, the optional callback gets the start and end of each recognised call, including calls before a syntax error. Both offsets count UTF-16 code units from zero. The end is exclusive, so the two calls in `KoKo` cover `[0, 2)` and `[2, 4)`. A syntax error has an `offset` in the same source string.
 
 While `machine.pc < machine.commands.length`, call `machine.step(readByte, writeByte)` to run one command. Return zero from `readByte()` at the end of the feed. Each `writeByte(byte)` receives one byte. After a step, `machine.pc` points to the next call and `machine.cells[machine.pointer]` holds the byte in the current nest.

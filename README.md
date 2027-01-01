@@ -19,6 +19,8 @@
 
 PETOOH is a tiny programming language with eight chicken calls, a row of byte-sized nests and one very busy rooster. If you know Brainfuck, you already speak most of it.
 
+[Open the PETOOH Playground](https://petooh.perd.dev/) to watch the rooster draw himself, edit his calls and step through the code in your browser.
+
 ## Your first crow
 
 Use the [Node.js version pinned for the flock](JavaScript/.node-version). Run this from the repository root. No packages to install.
@@ -89,8 +91,6 @@ Each name links to the setup guide. The tool links take you to the files that se
 | [Rust](Rust/README.md) | Interpreter | [Rust](Rust/Cargo.toml), Cargo |
 | [Scala](Scala/README.md) | Interpreter | JDK, [sbt](Scala/project/build.properties), [Scala](Scala/build.sbt) |
 | [Windows x64](win-compiler/readme.md) | Native compiler | Windows x64, [Python](win-compiler/.python-version), FASM |
-
-The [online demo](https://ky6uk.github.io/PETOOH/) runs an older interpreter. It misses the `A` in [this example with a loop at the end of the file](Rust/tests/loop.koko).
 
 ## How the flock grew
 
