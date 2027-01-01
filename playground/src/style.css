@@ -1,0 +1,158 @@
+:root {
+  color-scheme: light dark;
+  --body: "Onest Variable", "Segoe UI", system-ui, sans-serif;
+  --mono: "SFMono-Regular", "Cascadia Mono", Consolas, "Liberation Mono", monospace;
+  --paper: light-dark(#f5f5f3, #151619);
+  --sheet: light-dark(#fff, #202226);
+  --ink: light-dark(#212327, #f5f5f2);
+  --soft: light-dark(#60656e, #b0b6bf);
+  --rule: light-dark(#dddfe1, #3e424b);
+  --ground: light-dark(#ebedf0, #30333a);
+  --cue: light-dark(#ad3814, #ff9e74);
+  --oncue: light-dark(#fff, #291108);
+  --verb: light-dark(#305e99, #a4c6fc);
+  --sum: light-dark(#70498b, #d5b5ed);
+  --beam: color-mix(in srgb, var(--cue) 11%, var(--sheet));
+  --shadow: 0 12px 32px light-dark(#18141019, #0005);
+  --edge: 14px;
+  --tool: 40px;
+  --inset: 18px;
+  --header: 50px;
+  --feedback: 130ms ease;
+  --reveal: 165ms cubic-bezier(.2, .8, .25, 1);
+  background: var(--paper);
+  color: var(--ink);
+  accent-color: var(--cue);
+  font: 500 14px/1.35 var(--body);
+  font-variant-numeric: tabular-nums;
+  letter-spacing: -.012em;
+}
+
+* { box-sizing: border-box; }
+body, h1, h2 { margin: 0; }
+h2 { color: var(--ink); font-size: 14px; font-weight: 650; }
+button, summary, select, input {
+  font: inherit;
+  letter-spacing: inherit;
+  color: inherit;
+}
+button, summary {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 7px;
+  min-height: var(--tool);
+  border: none;
+  border-radius: 8px;
+  padding: 0;
+  background: none;
+  user-select: none;
+  list-style: none;
+  cursor: pointer;
+}
+summary::-webkit-details-marker { display: none; }
+details[open] > summary { background: var(--ground); }
+@media (hover: hover) {
+  button:where(:enabled:not([aria-disabled=true])):hover, summary:hover { background-color: var(--ground); }
+}
+@media (prefers-reduced-motion: no-preference) {
+  button, summary, select {
+    transition: background-color var(--feedback), color var(--feedback), opacity var(--feedback), box-shadow var(--feedback);
+  }
+}
+button:enabled:not([aria-disabled=true]):active, summary:active { box-shadow: inset 0 0 0 3em color-mix(in srgb, currentColor 9%, transparent); }
+button:disabled, button[aria-disabled=true] { color: var(--soft); cursor: default; opacity: .6; }
+button.primary {
+  background: var(--cue);
+  color: var(--oncue);
+  font-weight: 620;
+  @media (hover: hover) {
+    &:enabled:hover { background: color-mix(in srgb, var(--cue), var(--ink) 12%); }
+  }
+  &:disabled { color: var(--soft); background: var(--ground); opacity: 1; }
+}
+:focus-visible { outline: 2px solid var(--cue); outline-offset: 2px; }
+.cm-editor {
+  height: 100%;
+  color: var(--ink);
+  font-size: 15px;
+  letter-spacing: 0;
+  &.cm-focused { outline: 2px solid var(--cue); outline-offset: -2px; }
+  .cm-scroller {
+    font: 450 1em/1.73 var(--mono);
+    font-variant-ligatures: none;
+    overscroll-behavior: contain;
+    scrollbar-width: thin;
+    scrollbar-color: var(--rule) transparent;
+  }
+  .cm-content { padding: 2px 0 12px; caret-color: var(--ink); }
+  .cm-line { padding: 0 15px 0 12px; }
+  .cm-gutters { color: var(--soft); background: var(--sheet); border: 0; }
+  .cm-lineNumbers .cm-gutterElement {
+    padding: 0 3px 0 12px;
+    font-size: .88em;
+    min-width: 4.5ch;
+    line-height: 1.96;
+  }
+  .cm-line:has(.next) { background: color-mix(in srgb, var(--cue) 5%, var(--sheet)); }
+  .cm-content ::selection, .cm-content::selection { color: var(--ink); background: color-mix(in srgb, var(--verb) 30%, var(--sheet)); }
+  .call { white-space: nowrap; border-radius: 3px; }
+  .call-sum { color: var(--sum); }
+  .call-move { color: var(--verb); }
+  .call-loop { font-weight: 700; }
+  .pair { background: var(--ground); }
+  .point { box-shadow: inset 0 -2px var(--cue); background: var(--beam); }
+  .point::before { content: ''; position: absolute; width: 6px; height: 6px; border-radius: 50%; background: var(--cue); transform: translate(-2px, -2px); }
+  .next { background: var(--cue); color: var(--oncue); box-shadow: 0 0 0 1px var(--cue); }
+  .next.point { text-decoration: underline; text-underline-offset: 2px; }
+  .invalid { text-decoration: wavy underline var(--cue); text-underline-offset: 3px; }
+  .cm-content .cm-searchMatch {
+    background: light-dark(#fff0b8, #47402a);
+    border-radius: 2px;
+    &.cm-searchMatch-selected { outline: 1px solid var(--cue); }
+  }
+  .next .cm-searchMatch { background: var(--cue); color: var(--oncue); }
+  .point .cm-searchMatch { box-shadow: inset 0 -2px var(--cue); }
+  .cm-panels { color: var(--ink); background: var(--paper); border-color: var(--rule); max-height: 60%; overflow: auto; }
+  .cm-panel.cm-search { padding: 5px 30px 5px 6px; }
+  .cm-panel.cm-search button { min-height: 28px; }
+  .cm-textfield, .cm-button { color: var(--ink); background: var(--sheet); border: 1px solid var(--rule); border-radius: 5px; }
+}
+.cm-editor .cm-tooltip {
+  color: var(--ink);
+  background: var(--sheet);
+  border: 1px solid var(--rule);
+  border-radius: 8px;
+  box-shadow: var(--shadow);
+  font-size: 14px;
+  overflow: hidden;
+  .cm-completionIcon { display: none; }
+  .cm-completionLabel { font: 600 14px var(--mono); display: inline-block; min-width: 8ch; }
+  .cm-completionDetail { opacity: 1; font-style: normal; }
+  &.cm-tooltip-autocomplete > ul { font-family: var(--body); }
+  &.cm-tooltip-autocomplete > ul > li { padding: 6px 12px; }
+  &.cm-tooltip-autocomplete > ul > li[aria-selected] { background: var(--cue); color: var(--oncue); }
+  @media (hover: hover) {
+    &.cm-tooltip-autocomplete > ul > li:not([aria-selected]):hover { background-color: var(--ground); }
+  }
+  @media (prefers-reduced-motion: no-preference) {
+    transition: opacity var(--feedback), translate var(--reveal);
+    @starting-style { opacity: 0; translate: 0 -3px; }
+    &.cm-tooltip-autocomplete > ul > li { transition: background-color var(--feedback), color var(--feedback); }
+  }
+}
+@media (pointer: coarse) {
+  :root { --tool: 44px; }
+  .cm-editor { font-size: 16px; }
+}
+@media (max-width: 720px) {
+  :root { --inset: 13px; --header: 44px; --tool: 44px; }
+  .cm-editor {
+    font-size: 14px;
+    .cm-line { padding: 0 10px 0 7px; }
+    .cm-lineNumbers .cm-gutterElement { min-width: 3.5ch; padding-inline: 5px 2px; }
+  }
+}
+@media (max-height: 660px) {
+  :root { --header: 40px; }
+}
