@@ -1,6 +1,6 @@
 # PETOOH Playground 🐓
 
-The rooster draws his portrait on the first visit. The editor keeps one draft in the browser, including the input. Choosing an example replaces both. Undo brings them back together. Opening a shared link also replaces the draft, without running it. Anyone with the full link can read the code and any input you include.
+In the [PETOOH Playground](https://petooh.perd.dev/), the rooster draws his portrait on the first visit. The editor keeps one draft in the browser, including the input. Choosing an example replaces both. Undo brings them back together. Opening a shared link also replaces the draft, without running it. Anyone with the full link can read the code and any input you include.
 
 ## Run locally
 
@@ -29,4 +29,4 @@ The [workflow](../.github/workflows/tests.yml) checks the built files in Chromiu
 
 Create the `petooh-playground` Worker and attach `petooh.perd.dev` in Cloudflare once. Give the [account API token](https://developers.cloudflare.com/workers/authorization/workers/) the Editor role for this Worker only. Store `CLOUDFLARE_API_TOKEN` and `CLOUDFLARE_ACCOUNT_ID` in the GitHub environment `playground`, restricted to `master`.
 
-After the flock passes on `master`, the publish job checks the branch before uploading the checked files and again before switching traffic. If a newer commit has landed, the job skips the remaining steps. Otherwise, it sends all traffic to the tagged version and checks the live site. Routes and domains stay unchanged.
+After the flock passes on `master`, the publish job checks the branch before uploading the checked files and again before switching traffic. If a newer commit has landed, the job skips the remaining steps. Otherwise, it sends all traffic to the tagged version. Routes and domains stay unchanged.

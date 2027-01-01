@@ -45,12 +45,11 @@ export function publish(commit: string) {
 }
 
 if (import.meta.main) {
-  const { GITHUB_SHA, GITHUB_OUTPUT, GITHUB_STEP_SUMMARY } = process.env
-  if (!GITHUB_SHA || !GITHUB_OUTPUT || !GITHUB_STEP_SUMMARY) throw new Error('Run this release from GitHub Actions.')
+  const { GITHUB_SHA, GITHUB_STEP_SUMMARY } = process.env
+  if (!GITHUB_SHA || !GITHUB_STEP_SUMMARY) throw new Error('Run this release from GitHub Actions.')
   const published = publish(GITHUB_SHA)
-  if (published) appendFileSync(GITHUB_OUTPUT, 'published=true\n')
-  else {
-    const message = `A newer chick is on master. Skipping ${GITHUB_SHA}.\n`
-    appendFileSync(GITHUB_STEP_SUMMARY, message)
-  }
+  const message = published
+    ? `Published ${GITHUB_SHA} on [petooh.perd.dev](https://petooh.perd.dev).\n`
+    : `A newer chick is on master. Skipping ${GITHUB_SHA}.\n`
+  appendFileSync(GITHUB_STEP_SUMMARY, message)
 }
